@@ -124,3 +124,19 @@ test("adopt dry run writes nothing", () => {
   assert.equal(existsSync(`${f.home}/data/herdr-switch/base-keys.json`), false);
   assert.equal(lstatSync(`${f.home}/mods/a`).isSymbolicLink(), false);
 });
+
+test("I5: watch ignores the files Herdr writes into mod folders", async () => {
+  const f = fixture();
+  adopt(f.env);
+  const old = new Date(2000, 0, 1);
+  lutimesSync(`${f.home}/mods/a`, old, old);
+  const stop = watch(f.env);
+  try {
+    await new Promise((r) => setTimeout(r, 200));
+    writeFileSync(`${f.live}/mods/a/jsconfig.json`, "{}");
+    writeFileSync(`${f.live}/mods/a/gpui-kit.d.ts`, "");
+    mkdirSync(`${f.live}/mods/a/.cache`); writeFileSync(`${f.live}/mods/a/.cache/x`, "");
+    await new Promise((r) => setTimeout(r, 700));
+    assert.ok(lstatSync(`${f.home}/mods/a`).mtimeMs < old.getTime() + 1000);
+  } finally { stop(); }
+});

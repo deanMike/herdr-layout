@@ -21,6 +21,14 @@ export function readJson(file, fallback) {
   try { return JSON.parse(readFileSync(file, "utf8")); } catch { return fallback; }
 }
 
+// For files whose loss would cost the owner something (keys, state): a missing file is `ifMissing`, a file that
+// isn't valid JSON is an error, never an empty object.
+export function readJsonStrict(file, ifMissing) {
+  let text;
+  try { text = readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return ifMissing; throw e; }
+  try { return JSON.parse(text); } catch (e) { throw new Error(`${path.basename(file)} isn't valid JSON (${file}): ${e.message}`); }
+}
+
 export function writeJsonAtomic(file, value) {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2) + "\n");
@@ -28,5 +36,5 @@ export function writeJsonAtomic(file, value) {
 }
 
 // { current, previous, detached, lastKeys }
-export const readState = (p) => readJson(p.state, {});
+export const readState = (p) => readJsonStrict(p.state, {});
 export const writeState = (p, state) => writeJsonAtomic(p.state, state);

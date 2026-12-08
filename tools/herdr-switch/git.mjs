@@ -33,6 +33,9 @@ export function resolveBranch(live, branch) {
   throw new Error(`unknown branch ${branch}`);
 }
 
+// Is the commit on some branch, remote branch or tag? (A commit made on a detached checkout may be on none.)
+export const onSomeRef = (live, sha) => git(live, "for-each-ref", "--count=1", "--contains", sha, "refs/heads", "refs/remotes", "refs/tags") !== "";
+
 export function checkout(live, branch, { detach = false } = {}) {
   git(live, "checkout", "--quiet", ...(detach ? ["--detach"] : []), branch);
 }

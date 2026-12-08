@@ -5,7 +5,7 @@ import { existsSync, rmSync, readdirSync, lstatSync, readlinkSync, lutimesSync, 
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { mergeKeys, subtractKeys } from "./keys.mjs";
-import { paths, readJson, writeJsonAtomic, readState, writeState } from "./state.mjs";
+import { paths, readJson, readJsonStrict, writeJsonAtomic, readState, writeState } from "./state.mjs";
 import { switchTo } from "./switch.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -21,7 +21,7 @@ export function adopt(env = process.env, { dryRun = false } = {}) {
   }
   if (!existsSync(p.live)) git(p.repo, "worktree", "add", "--quiet", "--detach", p.live, branch);
   const repoKeys = JSON.parse(git(p.repo, "show", `${branch}:keys.json`));
-  const current = readJson(path.join(p.home, "keys.json"), {});
+  const current = readJsonStrict(path.join(p.home, "keys.json"), {});
   const base = existsSync(p.preInstall) ? readJson(p.preInstall, {}) : subtractKeys(current, repoKeys);
   writeJsonAtomic(p.base, base);
   // What the copied install wrote, so keys the owner changed since then are folded into the base by the switch.
@@ -51,6 +51,14 @@ function ourLinks(p) {
   return out;
 }
 
+// Files Herdr writes into mod folders itself, and hidden ones: Herdr doesn't reload for them, and neither do we
+// (touching the link for them could make Herdr rewrite them, round and round).
+const herdrsOwn = (file) => {
+  const parts = file.split(path.sep);
+  const base = parts.at(-1);
+  return base === "jsconfig.json" || base.endsWith(".d.ts") || parts.some((x) => x.startsWith(".") || x === "node_modules");
+};
+
 const touch = (at) => { const now = new Date(); lutimesSync(at, now, now); };
 
 export function reload(env = process.env) {
@@ -67,6 +75,7 @@ export function watch(env = process.env, { onTouch = () => {} } = {}) {
     if (!file) return;
     const [dir, name] = file.split(path.sep);
     if ((dir !== "mods" && dir !== "layouts") || !name) return;
+    if (herdrsOwn(file)) return;
     const at = path.join(p.home, dir, name);
     clearTimeout(pending.get(at));
     pending.set(at, setTimeout(() => {

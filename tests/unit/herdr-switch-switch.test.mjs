@@ -2,12 +2,12 @@
 // stub herdr-app: links, keys, the result line, going back, and that every failure puts everything back.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readlinkSync, existsSync, lstatSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readlinkSync, existsSync, lstatSync, lutimesSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { switchTo, status } from "../../tools/herdr-switch/switch.mjs";
+import { switchTo, status, rollback } from "../../tools/herdr-switch/switch.mjs";
 
 const STUB = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures/herdr-app-stub.sh");
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -56,8 +56,8 @@ test("switch links the branch and merges its keys", () => {
   assert.equal(keysOf(f)["layout:workbench"]["cmd-n"], "mod.open:new-space");
   assert.equal(keysOf(f).global["cmd-n"], "space.new");
   assert.match(line, /^herdr: main → two \(2 mods, \d+ keys changed\)$/);
-  assert.match(f.log(), new RegExp(`check ${f.home}/mods/a`));
-  assert.match(f.log(), new RegExp(`check ${f.home}/mods/b`));
+  assert.match(f.log(), new RegExp(`check ${f.live}/mods/a`));
+  assert.match(f.log(), new RegExp(`check ${f.live}/mods/b`));
   assert.match(f.log(), /do layout\.switch \{"name":"workbench"\}/);
 });
 
@@ -143,4 +143,72 @@ test("a forced switch that fails puts the stashed edits back", () => {
   write(`${f.live}/mods/a/scratch.js`, "// wip");
   assert.throws(() => switchTo("two", { force: true }, { ...f.env, STUB_FAIL_ON_CHECK: "b" }), /switch failed/);
   assert.equal(readFileSync(`${f.live}/mods/a/scratch.js`, "utf8"), "// wip");
+});
+
+// Final review fixes.
+test("C1: an unreadable keys.json refuses the switch and keeps the base", () => {
+  const f = fixture();
+  switchTo("two", {}, f.env);
+  const base = readFileSync(`${f.home}/data/herdr-switch/base-keys.json`, "utf8");
+  writeFileSync(`${f.home}/keys.json`, '{ "global": { "cmd-n": "space.new", } }');
+  const before = capture(f);
+  assert.throws(() => switchTo("main", {}, f.env), /keys\.json isn't valid JSON/);
+  assert.equal(readFileSync(`${f.home}/data/herdr-switch/base-keys.json`, "utf8"), base);
+  assert.equal(readFileSync(`${f.home}/keys.json`, "utf8"), before.keys);
+});
+
+test("C1: a missing keys.json (Herdr's reset) keeps the base keys", () => {
+  const f = fixture();
+  switchTo("two", {}, f.env);
+  execFileSync("rm", [`${f.home}/keys.json`]);
+  switchTo("main", {}, f.env);
+  assert.equal(keysOf(f).global["cmd-n"], "space.new");
+  assert.equal(keysOf(f).terminal["cmd-k"], "terminal.clear");
+});
+
+test("I1: a failure partway through linking puts a moved folder back", () => {
+  const f = fixture();
+  mkdirSync(`${f.home}/mods/a/x`, { recursive: true });
+  execFileSync("chmod", ["a-w", `${f.home}/layouts`]);
+  try {
+    assert.throws(() => switchTo("two", {}, f.env), /switch failed/);
+    assert.ok(existsSync(`${f.home}/mods/a/x`));
+    assert.equal(isLink(`${f.home}/mods/a`), false);
+  } finally { execFileSync("chmod", ["u+w", `${f.home}/layouts`]); }
+});
+
+test("I2: every rollback step runs even when one fails, and the cause is kept", () => {
+  const ran = [];
+  const err = rollback(new Error("herdr-app check failed for a"), "main", [
+    ["checkout", () => { ran.push(1); throw new Error("git said no"); }],
+    ["keys", () => { ran.push(2); }],
+    ["stash", () => { ran.push(3); throw new Error("conflict"); }],
+  ], "stash herdr-switch-1 (abc1234)");
+  assert.deepEqual(ran, [1, 2, 3]);
+  assert.match(err.message, /^switch failed, put back main: herdr-app check failed for a/);
+  assert.match(err.message, /couldn't put back checkout: git said no/);
+  assert.match(err.message, /couldn't put back stash: conflict/);
+  assert.match(err.message, /herdr-switch-1/);
+});
+
+test("I3: commits on no branch in the live checkout are not left behind", () => {
+  const f = fixture();
+  git(f.repo, "checkout", "-q", "two");
+  switchTo("two", {}, f.env); // detached
+  write(`${f.live}/mods/b/new.js`, "// new");
+  git(f.live, "add", "-A"); git(f.live, "commit", "-qm", "on no branch");
+  const before = capture(f);
+  assert.throws(() => switchTo("main", {}, f.env), /commits on no branch/);
+  assert.equal(sha(f), before.sha);
+});
+
+test("I4: checks run before Herdr's links change", () => {
+  const f = fixture();
+  switchTo("two", {}, f.env);
+  const old = new Date(2000, 0, 1);
+  lutimesSync(`${f.home}/mods/a`, old, old);
+  assert.throws(() => switchTo("main", {}, { ...f.env, STUB_FAIL_ON_CHECK: "a" }), /switch failed/);
+  assert.match(f.log(), new RegExp(`check ${f.live}/mods/a`));
+  // rollback touched the links so Herdr re-reads the branch that's back
+  assert.ok(lstatSync(`${f.home}/mods/a`).mtimeMs > old.getTime() + 1000);
 });

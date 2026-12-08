@@ -42,11 +42,11 @@ export function planLinks({ home, live, shipped }) {
   return actions;
 }
 
-// Does the plan; returns the folders it moved aside ({ from, to }) so a rollback can put them back.
-export function applyLinks(actions, backupDir) {
+// Does the plan. The folders it moves aside ({ from, to }) are pushed into `moved` as it goes, so a rollback can
+// put them back even when a later action fails.
+export function applyLinks(actions, backupDir, moved = []) {
   const errors = actions.filter((a) => a.op === "error");
   if (errors.length) throw new Error(errors.map((a) => a.reason).join("; "));
-  const moved = [];
   for (const a of actions) {
     if (a.op === "backup") {
       const to = path.join(backupDir, path.basename(path.dirname(a.path)), path.basename(a.path));
@@ -62,6 +62,12 @@ export function applyLinks(actions, backupDir) {
     } else if (a.op === "unlink") unlinkSync(a.path);
   }
   return moved;
+}
+
+// Touch links so Herdr re-reads what is behind them.
+export function touchLinks(paths) {
+  const now = new Date();
+  for (const p of paths) { try { lutimesSync(p, now, now); } catch { /* gone */ } }
 }
 
 // Every link in Herdr's mods/ and layouts/, by path, with its target.

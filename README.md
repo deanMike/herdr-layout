@@ -299,8 +299,11 @@ A switch checks the branch out in the live checkout, points the links at it, reb
 `keys.json` from your own keys plus the branch's (a branch key that would replace one of yours
 applies only inside the layout; keys you add to `keys.json` yourself are kept), runs
 `herdr-app check` on every mod and re-reads the layout. If anything fails, everything is put
-back as it was. It refuses while the live checkout has uncommitted changes (`--force` stashes
-them). A branch checked out somewhere else runs at its last commit, detached.
+back as it was, and Herdr re-reads it. Mods are checked in the live checkout before Herdr's links
+change. It refuses while the live checkout has uncommitted changes (`--force` stashes them), or
+while it holds commits that are on no branch. A branch checked out somewhere else runs at its last
+commit, detached: to keep edits made there, put them on a branch first
+(`git -C ~/Code/herdr-layout-live switch -c <name>`).
 
 Edit the running branch in `~/Code/herdr-layout-live`. Herdr doesn't notice an edit behind a
 link by itself: `herdr-switch --reload` makes it re-read everything, and
