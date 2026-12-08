@@ -1,0 +1,31 @@
+// Where herdr-switch finds things, and its small JSON state.
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+
+export function paths(env = process.env) {
+  const home = env.HERDR_APP_HOME || path.join(homedir(), ".config/herdr-app");
+  return {
+    home,
+    live: env.HERDR_SWITCH_LIVE || path.join(homedir(), "Code/herdr-layout-live"),
+    state: path.join(home, "data/herdr-switch.json"),
+    base: path.join(home, "data/herdr-switch/base-keys.json"),
+    preInstall: path.join(home, "data/herdr-switch/pre-install-keys.json"),
+    backup: path.join(home, "data/herdr-switch/backup", new Date().toISOString().replace(/[:.]/g, "-")),
+    herdrApp: env.HERDR_SWITCH_HERDR_APP || "herdr-app",
+  };
+}
+
+export function readJson(file, fallback) {
+  try { return JSON.parse(readFileSync(file, "utf8")); } catch { return fallback; }
+}
+
+export function writeJsonAtomic(file, value) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2) + "\n");
+  renameSync(`${file}.tmp`, file);
+}
+
+// { current, previous, detached, lastKeys }
+export const readState = (p) => readJson(p.state, {});
+export const writeState = (p, state) => writeJsonAtomic(p.state, state);

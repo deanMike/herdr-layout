@@ -1,0 +1,95 @@
+// A switch: make the running Herdr use another branch of the fork. In order: refuse a dirty live checkout, check
+// the branch out there, point Herdr's mods and layouts at it, rebuild keys.json, `herdr-app check` every linked mod,
+// re-read the layout. Any failure after the first change puts the checkout, the links and both key files back.
+import { readFileSync, writeFileSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { mergeKeys, foldEdits, countChanged } from "./keys.mjs";
+import { readShipped, planLinks, applyLinks, snapshotLinks, restoreLinks } from "./links.mjs";
+import * as g from "./git.mjs";
+import { paths, readJson, writeJsonAtomic, readState, writeState } from "./state.mjs";
+
+const label = (h) => h.branch ?? h.sha.slice(0, 7);
+const readBytes = (file) => (existsSync(file) ? readFileSync(file) : null);
+const putBytes = (file, bytes) => { if (bytes === null) rmSync(file, { force: true }); else writeFileSync(file, bytes); };
+const listMods = (live) => readdirSync(path.join(live, "mods"), { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => d.name);
+
+// The layout the branch is for: its first layouts/*.json that Herdr doesn't ship.
+function layoutName(files, shipped) {
+  const name = files.filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).find((n) => !shipped.has(`layout:${n}`));
+  return name ?? "workbench";
+}
+
+export function switchTo(target, { force = false, dryRun = false, fromLabel } = {}, env = process.env) {
+  const p = paths(env);
+  const st = readState(p);
+  if (target === "-") {
+    if (!st.previous) throw new Error("no previous branch");
+    target = st.previous;
+  }
+  const before = g.head(p.live);
+  const old = fromLabel ?? st.current ?? label(before);
+  g.resolveBranch(p.live, target);
+  if (!existsSync(p.base)) throw new Error("not set up yet: run herdr-switch --adopt first");
+  const shipped = readShipped(p.home);
+  const detach = g.checkedOutElsewhere(p.live, target);
+
+  if (dryRun) {
+    const mods = g.lsTree(p.live, target, "mods");
+    const layout = layoutName(g.lsTree(p.live, target, "layouts"), shipped);
+    const current = readJson(path.join(p.home, "keys.json"), {});
+    const base = foldEdits(readJson(p.base, {}), st.lastKeys ?? null, current);
+    const { keys } = mergeKeys(base, JSON.parse(g.show(p.live, target, "keys.json") ?? "{}"), `layout:${layout}`);
+    return { line: `would switch ${old} → ${target} (${mods.length} mods: ${mods.join(", ")}; ${countChanged(current, keys)} keys changed; layout ${layout})${detach ? "; detached" : ""}` };
+  }
+
+  const notices = [];
+  let stashed = null;
+  if (g.isDirty(p.live)) {
+    if (!force) throw new Error(`the live checkout ${p.live} has uncommitted changes: commit them there, or use --force to stash them`);
+    const tag = `herdr-switch-${Date.now()}`;
+    stashed = g.stash(p.live, tag);
+    notices.push(`your edits in ${p.live} were stashed as ${tag} (git -C ${p.live} stash apply ${stashed.slice(0, 7)})`);
+  }
+
+  const keysFile = path.join(p.home, "keys.json");
+  const saved = { keys: readBytes(keysFile), base: readBytes(p.base), links: snapshotLinks(p.home) };
+  let moved = [];
+  try {
+    g.checkout(p.live, target, { detach });
+    moved = applyLinks(planLinks({ home: p.home, live: p.live, shipped }), p.backup);
+    const layout = layoutName(readdirSync(path.join(p.live, "layouts")), shipped);
+    const current = readJson(keysFile, {});
+    const base = foldEdits(readJson(p.base, {}), st.lastKeys ?? null, current);
+    const { keys } = mergeKeys(base, readJson(path.join(p.live, "keys.json"), {}), `layout:${layout}`);
+    writeJsonAtomic(p.base, base);
+    writeJsonAtomic(keysFile, keys);
+    const mods = listMods(p.live);
+    for (const mod of mods) {
+      try { execFileSync(p.herdrApp, ["check", path.join(p.home, "mods", mod)], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); }
+      catch (e) { throw new Error(`herdr-app check failed for ${mod}: ${(e.stderr || e.stdout || e.message).toString().trim()}`); }
+    }
+    execFileSync(p.herdrApp, ["do", "layout.switch", JSON.stringify({ name: layout })], { env, stdio: "ignore" });
+    const now = g.head(p.live);
+    writeState(p, { current: target, previous: st.current ?? before.branch ?? st.previous, detached: detach, lastKeys: keys });
+    if (detach) notices.push(`running ${target}@${now.sha.slice(0, 7)} detached; edits there won't reach Herdr until you commit and switch again`);
+    return { line: `herdr: ${old} → ${target} (${mods.length} mods, ${countChanged(current, keys)} keys changed)`, notice: notices.join("\n") || undefined };
+  } catch (e) {
+    g.restore(p.live, before);
+    restoreLinks(p.home, saved.links, moved);
+    putBytes(keysFile, saved.keys);
+    putBytes(p.base, saved.base);
+    if (stashed) g.applyStash(p.live, stashed);
+    throw new Error(`switch failed, put back ${old}: ${e.message}`);
+  }
+}
+
+export function status(env = process.env) {
+  const p = paths(env);
+  const st = readState(p);
+  const h = g.head(p.live);
+  const running = st.current ? (st.detached ? `${st.current}@${h.sha.slice(0, 7)} detached` : st.current) : `${label(h)} (not switched yet)`;
+  const lines = [`running ${running} · live checkout ${p.live} ${g.isDirty(p.live) ? "has uncommitted changes" : "is clean"}`];
+  for (const b of g.branchesWithLayouts(p.live)) lines.push(`${b === st.current ? "*" : " "} ${b}`);
+  return lines.join("\n");
+}
