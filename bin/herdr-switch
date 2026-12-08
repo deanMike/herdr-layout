@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+// herdr-switch: make the running Herdr use another branch of this repo. See README, "Switching branches".
+import { realpathSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(realpathSync(fileURLToPath(import.meta.url)));
+const { switchTo, status } = await import(path.join(here, "../tools/herdr-switch/switch.mjs"));
+const { adopt, reload, watch } = await import(path.join(here, "../tools/herdr-switch/adopt.mjs"));
+
+const HELP = `herdr-switch                 which branch Herdr runs, and the branches it can switch to
+herdr-switch <branch>        switch Herdr to a branch (fetched from origin if it's only there)
+herdr-switch -               back to the branch before
+  --dry-run                  say what would change, change nothing
+  --force                    stash uncommitted edits in the live checkout first
+herdr-switch --reload        make Herdr re-read every mod and layout from the live checkout
+herdr-switch --watch         keep doing that whenever a file in the live checkout changes (Ctrl-C stops)
+herdr-switch --adopt         one time: move a copied install to links into the live checkout`;
+
+const args = process.argv.slice(2);
+const flags = new Set(args.filter((a) => a.startsWith("--")));
+const rest = args.filter((a) => !a.startsWith("--"));
+const print = (r) => { console.log(r.line); if (r.notice) console.log(r.notice); };
+
+try {
+  if (flags.has("--help")) console.log(HELP);
+  else if (flags.has("--adopt")) print(adopt(process.env, { dryRun: flags.has("--dry-run") }));
+  else if (flags.has("--reload")) console.log(`herdr: reloaded ${reload()} mods and layouts`);
+  else if (flags.has("--watch")) {
+    console.log("herdr: watching the live checkout; Ctrl-C stops");
+    watch(process.env, { onTouch: (what) => console.log(`reloaded ${what}`) });
+  } else if (rest.length === 0) console.log(status());
+  else print(switchTo(rest[0], { force: flags.has("--force"), dryRun: flags.has("--dry-run") }));
+} catch (e) {
+  console.error(`herdr-switch: ${e.message}`);
+  process.exit(1);
+}

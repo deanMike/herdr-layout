@@ -7,6 +7,7 @@ export function paths(env = process.env) {
   const home = env.HERDR_APP_HOME || path.join(homedir(), ".config/herdr-app");
   return {
     home,
+    repo: env.HERDR_SWITCH_REPO || path.join(homedir(), "Code/herdr-layout"),
     live: env.HERDR_SWITCH_LIVE || path.join(homedir(), "Code/herdr-layout-live"),
     state: path.join(home, "data/herdr-switch.json"),
     base: path.join(home, "data/herdr-switch/base-keys.json"),

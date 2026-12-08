@@ -281,6 +281,32 @@ for m in mods/*/; do herdr-app check ~/.config/herdr-app/mods/$(basename $m); do
 herdr-app do layout.switch '{"name":"workbench"}'
 ```
 
+### Switching branches
+
+`bin/herdr-switch` runs Herdr from a branch of this repository instead of a copy, so each idea
+can live on its own branch and you can move between them in seconds. Herdr's entries for the
+layout's mods and layouts become links into a dedicated checkout, `~/Code/herdr-layout-live`.
+
+```sh
+ln -s "$PWD/bin/herdr-switch" ~/.local/bin/herdr-switch
+herdr-switch --adopt --dry-run   # once: see what moving a copied install to links would do
+herdr-switch --adopt             # once: do it (copied folders go to data/herdr-switch/backup/)
+herdr-switch                     # which branch runs, and the ones you can switch to
+herdr-switch edge-cockpit        # switch; herdr-switch - goes back
+```
+
+A switch checks the branch out in the live checkout, points the links at it, rebuilds
+`keys.json` from your own keys plus the branch's (a branch key that would replace one of yours
+applies only inside the layout; keys you add to `keys.json` yourself are kept), runs
+`herdr-app check` on every mod and re-reads the layout. If anything fails, everything is put
+back as it was. It refuses while the live checkout has uncommitted changes (`--force` stashes
+them). A branch checked out somewhere else runs at its last commit, detached.
+
+Edit the running branch in `~/Code/herdr-layout-live`. Herdr doesn't notice an edit behind a
+link by itself: `herdr-switch --reload` makes it re-read everything, and
+`herdr-switch --watch` does so whenever a file changes. `extras/herdr-switch/SKILL.md`, copied to
+`~/.claude/skills/herdr-switch/`, lets you ask Claude Code ("switch herdr to edge-cockpit").
+
 ## Needs
 
 | For | Install |
