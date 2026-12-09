@@ -14,7 +14,7 @@ several mods need lives here, and `lib/sync.mjs` copies each file into the mods 
 |---|---|---|
 | `fuzzy.js` | fzf-like matching for every filter | file-browser, git-graph, new-space |
 | `names.js` | a branch as a space or tab name (`feat/csv-export` → "Csv Export") | git-graph, worktree-actions, worktree-support |
-| `settings.js` | `<appHome>/data/workbench.json`: `code_dir`, `fleet` | fleet-board, git-graph, new-space |
+| `settings.js` | `<appHome>/data/workbench.json`: `code_dir`, `fleet`, `worktree_dir` | fleet-board, git-graph, new-space |
 | `repos.js` | finding repositories with one `find` (a code folder of `~` only two levels down) | git-graph, new-space |
 | `bars.js` | one height for every header row (`HEADER_H`, 42 px) and footer row (`FOOTER_H`, 28 px, `FOOTER_TEXT` 12), `footerBar` for a footer; the layout's own rows use the same numbers | file-browser, fleet-board, pr-board, side-header, sidebar-footer, usage-status |
 | `boardheader.js` | the header of every board in a side column: one `HEADER_H` row (title, facts, buttons, ×), the board's own rows below | fleet-board, pr-board, side-header |

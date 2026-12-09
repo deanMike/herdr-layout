@@ -176,6 +176,16 @@
           "size": {
             "px": 28
           }
+        },
+        {
+          "id": "pr-pulse",
+          "type": "block",
+          "content": {
+            "mod": "pr-pulse"
+          },
+          "size": {
+            "px": 0
+          }
         }
       ],
       "resizable": false

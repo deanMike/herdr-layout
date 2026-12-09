@@ -177,6 +177,13 @@ For pull requests managed with pr-flow, a Claude Code plugin that keeps one queu
 review and the PRs you wrote, and does the review, fix and merge work through agents. pr-flow isn't
 public yet; without it the pane says so and the rest of the layout works as before.
 
+**PR tabs light up.** While a PR's agent tab is open, `pr-pulse` watches the PR with
+`pr-watch` (`~/Code/agent-tools/pr-watch/run`, or the `pr_watch` setting; without it,
+nothing happens). New commits, a review, a comment or a reply, or the PR merging or closing posts a toast (a
+click goes to the tab's agent) and marks that agent unread in the agents list. It never types into the agent:
+ask it for the re-review there. It watches the PRs in the board's queue that have a tab, with its own pr-watch
+state, so a pr-watch you run yourself isn't disturbed.
+
 `bin/update-pr-flow` installs the newest pr-flow from a clone of the company marketplace
 (`~/Code/mm-plugin-marketplace`, or `PR_FLOW_MARKETPLACE`): it copies `plugins/pr-flow` from `origin/main` into
 Claude Code's plugin cache without changing the clone's checkout, registers it and enables it, after saving
