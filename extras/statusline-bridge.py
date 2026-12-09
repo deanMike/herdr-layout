@@ -20,6 +20,7 @@ settings.json as settings.json.bak-statusline-bridge.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -81,5 +82,106 @@ def bridge():
     save_in_background(raw)
 
 
+END_HOOK = "claude-statusline.py --session-end"
+
+
+def home_path(path):
+    """~/… for a path under the home folder: shorter in settings.json, and the shell expands it."""
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if path.startswith(home + os.sep) else path
+
+
+def install(dry_run=False):
+    """One-time setup in the owner's Claude Code config (see the docstring). Returns the exit code."""
+    config = config_dir()
+    settings_path = os.path.join(config, "settings.json")
+    resume = os.path.join(HERE, "claude-resume")
+    if not os.path.exists(resume):
+        print("run --install from the herdr-layout clone (extras/statusline-bridge.py)", file=sys.stderr)
+        return 1
+    try:
+        with open(settings_path, encoding="utf-8") as f:
+            original = f.read()
+        settings = json.loads(original)
+    except FileNotFoundError:
+        original, settings = None, {}
+    except (OSError, ValueError):
+        print(f"{settings_path} isn't valid JSON; nothing changed", file=sys.stderr)
+        return 1
+    if not isinstance(settings, dict):
+        print(f"{settings_path} isn't a JSON object; nothing changed", file=sys.stderr)
+        return 1
+
+    bridge_dest = os.path.join(config, "statusline-bridge.py")
+    status_dest = os.path.join(config, "claude-statusline.py")
+    resume_dest = os.path.join(os.path.expanduser("~/.local/bin"), "claude-resume")
+    command = f"python3 -I {home_path(bridge_dest)}"
+    end_command = f"python3 -I {home_path(status_dest)} --session-end"
+
+    current = settings.get("statusLine") or {}
+    old = current.get("command") if isinstance(current, dict) and current.get("type") == "command" else None
+    wrap_path = os.path.join(config, "statusline-bridge.json")
+    if old and "statusline-bridge.py" in old:
+        wrap = "keep"  # installed before: what it wraps stays
+    elif old and "claude-statusline.py" not in old:
+        wrap = old
+    else:
+        wrap = None  # no status line, or the layout's own: the bridge's fallback is that line
+
+    hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
+    groups = hooks.get("SessionEnd") if isinstance(hooks.get("SessionEnd"), list) else []
+    has_hook = any(END_HOOK in (h.get("command") or "") for g in groups if isinstance(g, dict)
+                   for h in g.get("hooks") or [] if isinstance(h, dict))
+
+    steps = [f"copy statusline-bridge.py and claude-statusline.py to {config}",
+             f"copy claude-resume to {os.path.dirname(resume_dest)}",
+             f"status line: {command}"
+             + (f" (wrapping {wrap})" if wrap not in (None, "keep") else
+                " (keeping what it wraps)" if wrap == "keep" else " (its own line)")]
+    if not has_hook:
+        steps.append(f"SessionEnd hook: {end_command}")
+    if dry_run:
+        print("would " + "\n      ".join(steps))
+        return 0
+
+    os.makedirs(config, exist_ok=True)
+    os.makedirs(os.path.dirname(resume_dest), exist_ok=True)
+    for src, dest in ((__file__, bridge_dest), (STATUSLINE, status_dest), (resume, resume_dest)):
+        if os.path.abspath(src) != os.path.abspath(dest):
+            shutil.copyfile(src, dest)
+        os.chmod(dest, 0o755)
+    backup = settings_path + ".bak-statusline-bridge"
+    if original is not None and not os.path.exists(backup):
+        with open(backup, "w", encoding="utf-8") as f:
+            f.write(original)
+        shutil.copymode(settings_path, backup)
+    if wrap is None:
+        if os.path.exists(wrap_path):
+            os.remove(wrap_path)
+    elif wrap != "keep":
+        write_json(wrap_path, {"wrap": wrap})
+    settings["statusLine"] = {"type": "command", "command": command}
+    if not has_hook:
+        groups.append({"hooks": [{"type": "command", "command": end_command}]})
+        hooks["SessionEnd"] = groups
+        settings["hooks"] = hooks
+    write_json(settings_path, settings)
+    print("\n".join(steps) + (f"\nsettings.json saved first as {home_path(backup)}" if original else ""))
+    return 0
+
+
+def write_json(path, value):
+    """Written atomically, keeping the file's permissions (settings.json can hold keys)."""
+    tmp = f"{path}.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(value, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    if os.path.exists(path):
+        shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+
+
 if __name__ == "__main__":
+    if "--install" in sys.argv:
+        sys.exit(install(dry_run="--dry-run" in sys.argv))
     bridge()

@@ -423,9 +423,25 @@ Inside Herdr it also labels its terminal with the context used (`claude.context`
 red from 80 %, so you can see which agent needs a `/compact` without switching to it. The
 `SessionEnd` hook below clears the label.
 
-Already have a status line you like? Keep it, and have it write the file instead: the
-`save_usage` function in the script shows the format (`{"seen_at": …, "rate_limits": …}`,
-the `rate_limits` Claude Code passes in, merged across sessions).
+Already have a status line you like? Keep it, and put
+[`extras/statusline-bridge.py`](extras/statusline-bridge.py) in front of it: the bridge runs your
+status line and shows its output unchanged, then runs `claude-statusline.py --save-only` in the
+background, which saves the usage file and labels the terminal but prints nothing. From a clone:
+
+```sh
+python3 -I extras/statusline-bridge.py --install --dry-run   # what it would change
+python3 -I extras/statusline-bridge.py --install
+```
+
+It copies both scripts into `~/.claude` and `claude-resume` into `~/.local/bin`, keeps your
+current status line command in `~/.claude/statusline-bridge.json` as the one to show, points the
+status line at the bridge and adds the `SessionEnd` hook below, after saving `settings.json` as
+`settings.json.bak-statusline-bridge`. If your status line prints nothing, the bridge shows
+`claude-statusline.py`'s own line instead. To undo, put the backup back.
+
+Or have your status line write the file itself: the `save_usage` function in the script shows the
+format (`{"seen_at": …, "rate_limits": …}`, the `rate_limits` Claude Code passes in, merged across
+sessions).
 
 ## Resuming Claude sessions after a reboot
 

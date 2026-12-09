@@ -76,5 +76,80 @@ class Bridge(Base):
         self.assertLess(time.time() - start, 1.0)
 
 
+HUD = "node ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hud/omc-hud.mjs"
+BRIDGE_COMMAND = "python3 -I ~/.claude/statusline-bridge.py"
+END_HOOK = "python3 -I ~/.claude/claude-statusline.py --session-end"
+
+
+class Install(Base):
+    def setUp(self):
+        super().setUp()
+        self.settings = self.config / "settings.json"
+        self.original = {"model": "opus", "statusLine": {"type": "command", "command": HUD},
+                         "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}}
+        self.settings.write_text(json.dumps(self.original, indent=2))
+        self.before = self.settings.read_text()
+
+    def install(self, *args):
+        return self.bridge("--install", *args, stdin="", script=BRIDGE)
+
+    def read(self):
+        return json.loads(self.settings.read_text())
+
+    def end_hooks(self):
+        return [h["command"] for group in self.read()["hooks"].get("SessionEnd", []) for h in group["hooks"]]
+
+    def test_install_wraps_the_current_status_line(self):
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads((self.config / "statusline-bridge.json").read_text()), {"wrap": HUD})
+        self.assertEqual(self.read()["statusLine"], {"type": "command", "command": BRIDGE_COMMAND})
+        for path in (self.config / "statusline-bridge.py", self.config / "claude-statusline.py",
+                     self.home / ".local" / "bin" / "claude-resume"):
+            self.assertTrue(os.access(path, os.X_OK), path)
+
+    def test_install_adds_session_end_hook_once_and_keeps_other_settings(self):
+        self.install()
+        self.install()
+        self.assertEqual(self.end_hooks(), [END_HOOK])
+        settings = self.read()
+        self.assertEqual(settings["model"], "opus")
+        self.assertEqual(settings["hooks"]["Stop"], self.original["hooks"]["Stop"])
+        self.assertEqual((self.config / "settings.json.bak-statusline-bridge").read_text(), self.before)
+
+    def test_install_twice_does_not_wrap_itself(self):
+        self.install()
+        self.install()
+        self.assertEqual(json.loads((self.config / "statusline-bridge.json").read_text()), {"wrap": HUD})
+
+    def test_install_over_the_layout_status_line_wraps_nothing(self):
+        self.original["statusLine"]["command"] = "python3 -I ~/.claude/claude-statusline.py"
+        self.settings.write_text(json.dumps(self.original))
+        self.install()
+        self.assertFalse((self.config / "statusline-bridge.json").exists())
+        self.assertEqual(self.read()["statusLine"]["command"], BRIDGE_COMMAND)
+
+    def test_install_refuses_invalid_settings(self):
+        self.settings.write_text("{ not json")
+        r = self.install()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("isn't valid JSON", r.stderr)
+        self.assertEqual(self.settings.read_text(), "{ not json")
+        self.assertFalse((self.config / "statusline-bridge.py").exists())
+
+    def test_install_keeps_settings_private(self):
+        os.chmod(self.settings, 0o600)
+        self.install()
+        for path in (self.settings, self.config / "settings.json.bak-statusline-bridge"):
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600, path)
+
+    def test_dry_run_changes_nothing(self):
+        r = self.install("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(HUD, r.stdout)
+        self.assertEqual(self.settings.read_text(), self.before)
+        self.assertEqual(sorted(p.name for p in self.config.iterdir()), ["settings.json"])
+
+
 if __name__ == "__main__":
     unittest.main()
