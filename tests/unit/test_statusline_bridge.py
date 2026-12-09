@@ -75,6 +75,13 @@ class Bridge(Base):
         self.assertEqual(r.stdout, "hud\n")
         self.assertLess(time.time() - start, 1.0)
 
+    def test_a_hung_status_line_falls_back_within_seconds(self):
+        self.wrap("sleep 30")
+        start = time.time()
+        r = self.bridge()
+        self.assertIn("Opus", r.stdout)
+        self.assertLess(time.time() - start, 5)
+
 
 HUD = "node ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hud/omc-hud.mjs"
 BRIDGE_COMMAND = "python3 -I ~/.claude/statusline-bridge.py"
@@ -142,6 +149,57 @@ class Install(Base):
         self.install()
         for path in (self.settings, self.config / "settings.json.bak-statusline-bridge"):
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o600, path)
+
+    def test_a_status_line_with_a_similar_name_is_wrapped(self):
+        self.original["statusLine"]["command"] = "python3 ~/bin/my-claude-statusline.py"
+        self.settings.write_text(json.dumps(self.original))
+        self.install()
+        self.assertEqual(json.loads((self.config / "statusline-bridge.json").read_text()),
+                         {"wrap": "python3 ~/bin/my-claude-statusline.py"})
+
+    def test_a_symlinked_settings_file_stays_a_symlink(self):
+        real = self.home / "dotfiles-settings.json"
+        self.settings.rename(real)
+        self.settings.symlink_to(real)
+        self.install()
+        self.assertTrue(self.settings.is_symlink())
+        self.assertEqual(json.loads(real.read_text())["statusLine"]["command"], BRIDGE_COMMAND)
+
+    def test_other_status_line_keys_are_kept(self):
+        self.original["statusLine"]["padding"] = 2
+        self.settings.write_text(json.dumps(self.original))
+        self.install()
+        self.assertEqual(self.read()["statusLine"], {"type": "command", "command": BRIDGE_COMMAND, "padding": 2})
+
+    def test_hooks_of_an_unexpected_shape_are_refused(self):
+        for hooks in ([1, 2], {"SessionEnd": {"x": 1}}):
+            self.original["hooks"] = hooks
+            self.settings.write_text(json.dumps(self.original))
+            before = self.settings.read_text()
+            r = self.install()
+            self.assertEqual(r.returncode, 1, hooks)
+            self.assertEqual(self.settings.read_text(), before)
+
+    def test_settings_are_never_written_readable_by_others(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bridge", BRIDGE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        os.chmod(self.settings, 0o600)
+        modes, real_replace = [], os.replace
+        def spy(src, dst):
+            modes.append(os.stat(src).st_mode & 0o777)
+            real_replace(src, dst)
+        old_umask = os.umask(0o022)
+        try:
+            mod.os.replace = spy
+            mod.write_json(str(self.settings), {"a": 1})
+            mod.write_private(str(self.home / "backup"), "secret")
+        finally:
+            mod.os.replace = real_replace
+            os.umask(old_umask)
+        self.assertEqual(modes, [0o600])
+        self.assertEqual(os.stat(self.home / "backup").st_mode & 0o777, 0o600)
 
     def test_dry_run_changes_nothing(self):
         r = self.install("--dry-run")

@@ -20,13 +20,15 @@ settings.json as settings.json.bak-statusline-bridge.
 """
 import json
 import os
+import shlex
 import shutil
+import signal
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATUSLINE = os.path.join(HERE, "claude-statusline.py")
-WRAP_TIMEOUT = 10
+WRAP_TIMEOUT = 3  # seconds; a status line that takes longer gets the fallback line
 
 
 def config_dir():
@@ -45,10 +47,23 @@ def wrapped_command():
 def run_wrapped(command, raw):
     """The wrapped status line's output, or None when it printed nothing or couldn't run."""
     try:
-        r = subprocess.run(command, shell=True, input=raw, capture_output=True, timeout=WRAP_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired):
+        # Its own process group, so a timeout stops the command and anything it started.
+        child = subprocess.Popen(command, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
         return None
-    return r.stdout if r.stdout.strip() else None
+    try:
+        out, _ = child.communicate(raw, timeout=WRAP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        child.communicate()
+        return None
+    except OSError:
+        return None
+    return out if out.strip() else None
 
 
 def save_in_background(raw):
@@ -85,16 +100,28 @@ def bridge():
 END_HOOK = "claude-statusline.py --session-end"
 
 
+def runs_script(command, name):
+    """Whether the shell command runs a file called name (not just mentions it)."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = command.split()
+    return any(os.path.basename(word) == name for word in words)
+
+
 def home_path(path):
     """~/… for a path under the home folder: shorter in settings.json, and the shell expands it."""
     home = os.path.expanduser("~")
-    return "~" + path[len(home):] if path.startswith(home + os.sep) else path
+    if path.startswith(home + os.sep) and " " not in path:
+        return "~" + path[len(home):]
+    return shlex.quote(path)
 
 
 def install(dry_run=False):
     """One-time setup in the owner's Claude Code config (see the docstring). Returns the exit code."""
     config = config_dir()
-    settings_path = os.path.join(config, "settings.json")
+    # A settings.json that links to a dotfiles copy: write the copy, keep the link.
+    settings_path = os.path.realpath(os.path.join(config, "settings.json"))
     resume = os.path.join(HERE, "claude-resume")
     if not os.path.exists(resume):
         print("run --install from the herdr-layout clone (extras/statusline-bridge.py)", file=sys.stderr)
@@ -105,8 +132,11 @@ def install(dry_run=False):
         settings = json.loads(original)
     except FileNotFoundError:
         original, settings = None, {}
-    except (OSError, ValueError):
+    except ValueError:
         print(f"{settings_path} isn't valid JSON; nothing changed", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"can't read {settings_path} ({e.strerror}); nothing changed", file=sys.stderr)
         return 1
     if not isinstance(settings, dict):
         print(f"{settings_path} isn't a JSON object; nothing changed", file=sys.stderr)
@@ -120,18 +150,23 @@ def install(dry_run=False):
 
     current = settings.get("statusLine") or {}
     old = current.get("command") if isinstance(current, dict) and current.get("type") == "command" else None
+    old = old if isinstance(old, str) and old.strip() else None
     wrap_path = os.path.join(config, "statusline-bridge.json")
-    if old and "statusline-bridge.py" in old:
+    if old and runs_script(old, "statusline-bridge.py"):
         wrap = "keep"  # installed before: what it wraps stays
-    elif old and "claude-statusline.py" not in old:
+    elif old and not runs_script(old, "claude-statusline.py"):
         wrap = old
     else:
         wrap = None  # no status line, or the layout's own: the bridge's fallback is that line
 
-    hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
-    groups = hooks.get("SessionEnd") if isinstance(hooks.get("SessionEnd"), list) else []
-    has_hook = any(END_HOOK in (h.get("command") or "") for g in groups if isinstance(g, dict)
-                   for h in g.get("hooks") or [] if isinstance(h, dict))
+    hooks = settings.get("hooks", {})
+    groups = hooks.get("SessionEnd", []) if isinstance(hooks, dict) else None
+    if not isinstance(hooks, dict) or not isinstance(groups, list):
+        print(f"{settings_path}: hooks aren't in the shape Claude Code uses; nothing changed", file=sys.stderr)
+        return 1
+    has_hook = any(isinstance(h.get("command"), str) and END_HOOK in h["command"]
+                   for g in groups if isinstance(g, dict)
+                   for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else []) if isinstance(h, dict))
 
     steps = [f"copy statusline-bridge.py and claude-statusline.py to {config}",
              f"copy claude-resume to {os.path.dirname(resume_dest)}",
@@ -152,15 +187,14 @@ def install(dry_run=False):
         os.chmod(dest, 0o755)
     backup = settings_path + ".bak-statusline-bridge"
     if original is not None and not os.path.exists(backup):
-        with open(backup, "w", encoding="utf-8") as f:
-            f.write(original)
+        write_private(backup, original)
         shutil.copymode(settings_path, backup)
     if wrap is None:
         if os.path.exists(wrap_path):
             os.remove(wrap_path)
     elif wrap != "keep":
         write_json(wrap_path, {"wrap": wrap})
-    settings["statusLine"] = {"type": "command", "command": command}
+    settings["statusLine"] = {**(current if isinstance(current, dict) else {}), "type": "command", "command": command}
     if not has_hook:
         groups.append({"hooks": [{"type": "command", "command": end_command}]})
         hooks["SessionEnd"] = groups
@@ -170,12 +204,18 @@ def install(dry_run=False):
     return 0
 
 
+def write_private(path, text):
+    """A new file only its owner can read, from the first byte (settings.json can hold keys)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 def write_json(path, value):
-    """Written atomically, keeping the file's permissions (settings.json can hold keys)."""
+    """Written atomically and privately, then given the old file's permissions."""
     tmp = f"{path}.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(value, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    write_private(tmp, json.dumps(value, indent=2, ensure_ascii=False) + "\n")
     if os.path.exists(path):
         shutil.copymode(path, tmp)
     os.replace(tmp, path)
