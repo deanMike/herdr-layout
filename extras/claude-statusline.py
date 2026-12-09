@@ -33,7 +33,10 @@ Set it as Claude Code's status line in ~/.claude/settings.json:
 
   "statusLine": {"type": "command", "command": "python3 -I ~/.claude/claude-statusline.py"}
 
-and, for claude-resume, the hook:
+Run with --save-only it saves and labels but prints nothing, for when another
+status line draws the footer (see statusline-bridge.py).
+
+And, for claude-resume, the hook:
 
   "hooks": {"SessionEnd": [{"hooks": [{"type": "command",
     "command": "python3 -I ~/.claude/claude-statusline.py --session-end"}]}]}
@@ -184,6 +187,22 @@ def save_usage(data):
     return limits
 
 
+def save_only():
+    """--save-only: the usage file and terminal labels, printing nothing (statusline-bridge.py runs
+    this in the background while another status line draws the footer)."""
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return
+    if not isinstance(data, dict):
+        return
+    for step in (save_usage, remember_session, report_context):
+        try:
+            step(data)
+        except Exception:
+            pass
+
+
 def git_state(cwd):
     """(branch, dirty, ahead, behind) from one quick git call;
     None outside a repo."""
@@ -294,6 +313,9 @@ def main():
 if __name__ == "__main__":
     if "--session-end" in sys.argv:
         forget_session()
+        sys.exit(0)
+    if "--save-only" in sys.argv:
+        save_only()
         sys.exit(0)
     try:
         main()

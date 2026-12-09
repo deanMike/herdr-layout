@@ -79,3 +79,27 @@ class Usage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SaveOnly(unittest.TestCase):
+    """--save-only: what the status line bridge runs in the background."""
+
+    def run_script(self, stdin):
+        import subprocess
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HC_")}
+        env["HOME"] = home.name
+        r = subprocess.run(["python3", "-I", str(SCRIPT), "--save-only"], input=stdin, env=env,
+                           capture_output=True, text=True, timeout=10)
+        return r, os.path.join(home.name, ".local", "state", "claude-usage.json")
+
+    def test_prints_nothing_and_saves_usage(self):
+        r, usage = self.run_script(json.dumps({"session_id": "s", "rate_limits": week(42)}))
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        with open(usage) as f:
+            self.assertEqual(json.load(f)["rate_limits"]["seven_day"]["used_percentage"], 42)
+
+    def test_bad_json_is_quiet(self):
+        r, _ = self.run_script("not json")
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
