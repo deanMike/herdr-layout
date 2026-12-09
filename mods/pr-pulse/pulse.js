@@ -18,17 +18,21 @@ export function watchedTabs(keys, findTab) {
   return out;
 }
 
-// Watchers to start (tabs not watched yet) and to stop (keys watched whose tab is gone).
-export function changes(watching, tabs) {
+// Watchers to start (tabs not watched yet, and whose PR hasn't ended) and to stop (keys watched whose tab is gone).
+export function changes(watching, tabs, over = new Set()) {
   const now = new Set(tabs.map((t) => t.key));
-  return { start: tabs.filter((t) => !watching.has(t.key)), stop: [...watching].filter((k) => !now.has(k)) };
+  return { start: tabs.filter((t) => !watching.has(t.key) && !over.has(t.key)), stop: [...watching].filter((k) => !now.has(k)) };
 }
+
+// pr-watch's cli.mjs, from the `run` script beside it (run needs `node` on PATH, which Herdr may not have).
+export const cliOf = (bin) => (bin.endsWith(".mjs") ? bin : `${bin.replace(/\/[^/]*$/, "")}/src/cli.mjs`);
 
 const REVIEW = { APPROVED: "approved", CHANGES_REQUESTED: "requested changes", COMMENTED: "reviewed", DISMISSED: "dismissed a review" };
 
 // A pr-watch event line as a toast: { title, body }, or null for a line that isn't an event.
 export function eventText(short, line) {
   let m;
+  if (/\(unchanged\)\s*$/.test(line)) return null; // a PR that had ended already, restated on a first poll
   if ((m = /^NEWCOMMIT (\w+)/.exec(line))) return { title: `${short}: new commits`, body: `now at ${m[1]}` };
   if ((m = /^REVIEW (\S+) (\S+) @\S*: ?(.*)$/.exec(line))) return { title: `${short}: ${m[1]} ${REVIEW[m[2]] ?? m[2].toLowerCase()}`, body: m[3] };
   if ((m = /^INLINE (\S+) (\S+?)(?: \(reply to (\S+)\))?: (.*)$/.exec(line))) {
@@ -37,6 +41,13 @@ export function eventText(short, line) {
   if ((m = /^COMMENT (\S+): ?(.*)$/.exec(line))) return { title: `${short}: ${m[1]} commented`, body: m[2] };
   if ((m = /^STATE (MERGED|CLOSED|REOPENED)(?: by (\S+))?/.exec(line))) return { title: `${short} ${m[1].toLowerCase()}${m[2] ? ` by ${m[2]}` : ""}`, body: "" };
   return null;
+}
+
+// One poll's events as one toast (a review with many comments is one): { title, body }, or null.
+export function summarize(short, lines) {
+  const events = lines.map((l) => eventText(short, l)).filter(Boolean);
+  if (events.length <= 1) return events[0] ?? null;
+  return { title: `${short}: ${events.length} updates`, body: events.map((e) => e.title.replace(`${short}: `, "")).join(" · ") };
 }
 
 // A merged or closed PR: nothing more to watch.

@@ -66,6 +66,19 @@ try {
 } catch { fail(`no plugins/pr-flow at ${ref} in ${repo}`); }
 if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) fail(`pr-flow's plugin.json at ${ref} has no version`);
 
+// The hooks this pr-flow runs in every Claude session, as "Event (matcher): command" lines: said before enabling.
+function hookLines() {
+  const show = (file) => { try { return JSON.parse(git("show", `${ref}:${path.posix.join("plugins/pr-flow", file)}`)); } catch { return null; } };
+  const manifest = show(".claude-plugin/plugin.json") ?? {};
+  let h = typeof manifest.hooks === "string" ? show(manifest.hooks) : manifest.hooks ?? show("hooks/hooks.json");
+  h = h?.hooks ?? h;
+  if (!h || typeof h !== "object") return [];
+  return Object.entries(h).flatMap(([event, groups]) => (Array.isArray(groups) ? groups : []).flatMap((g) =>
+    (g?.hooks ?? []).map((x) => `  ${event}${g.matcher ? ` (${g.matcher})` : ""}: ${x.command ?? x.type}`)));
+}
+const hooks = hookLines();
+const hookText = hooks.length ? `hooks it runs in every Claude session:\n${hooks.join("\n")}` : "it runs no hooks";
+
 const installed = readJson(installedFile, { version: 2, plugins: {} });
 const settings = readJson(settingsFile, {});
 const entries = Array.isArray(installed.value.plugins?.[KEY]) ? installed.value.plugins[KEY] : [];
@@ -79,6 +92,7 @@ if (current?.version === version && current?.installPath === dest && fs.existsSy
 }
 const from = current?.version ?? "none";
 if (dryRun) {
+  console.log(hookText);
   console.log(`would copy pr-flow ${version} (${sha.slice(0, 7)}) to ${dest}\nwould register it in ${installedFile} (was ${from})${enabled ? "" : `\nwould enable ${KEY} in ${settingsFile}`}`);
   process.exit(0);
 }
@@ -104,4 +118,4 @@ if (!enabled) {
   settings.value.enabledPlugins = { ...(settings.value.enabledPlugins ?? {}), [KEY]: true };
   writeFile(settingsFile, `${JSON.stringify(settings.value, null, 2)}\n`);
 }
-console.log(`pr-flow ${from} → ${version} (${sha.slice(0, 7)}), enabled. Restart Claude Code sessions to load it.`);
+console.log(`pr-flow ${from} → ${version} (${sha.slice(0, 7)}), enabled. Restart Claude Code sessions to load it.\n${hookText}`);

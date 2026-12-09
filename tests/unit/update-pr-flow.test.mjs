@@ -20,7 +20,9 @@ function marketplace(version) {
   const work = path.join(t, "src");
   fs.mkdirSync(work, { recursive: true });
   git(work, "init", "-q", "-b", "main");
-  write(path.join(work, "plugins/pr-flow/.claude-plugin/plugin.json"), JSON.stringify({ name: "pr-flow", version }));
+  write(path.join(work, "plugins/pr-flow/.claude-plugin/plugin.json"), JSON.stringify({ name: "pr-flow", version, hooks: "./generated/claude/hooks/hooks.json" }));
+  write(path.join(work, "plugins/pr-flow/generated/claude/hooks/hooks.json"), JSON.stringify({ hooks: { PreToolUse: [
+    { matcher: "Bash", hooks: [{ type: "command", command: "node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.mjs\"" }] }] } }));
   write(path.join(work, "plugins/pr-flow/scripts/pr-flow.mjs"), "console.log('pr-flow')\n");
   write(path.join(work, "plugins/other/x.txt"), "not ours\n");
   git(work, "add", "-A"); git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v");
@@ -124,4 +126,12 @@ test("refuses invalid JSON and changes nothing", () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /isn't valid JSON/);
   assert.ok(!fs.existsSync(path.join(claude(), "plugins/cache/mm-plugin-marketplace/pr-flow/0.67.2")));
+});
+
+test("lists the hooks pr-flow runs in every Claude session, also in a dry run", () => {
+  for (const args of [["--dry-run"], []]) {
+    const r = run(...args);
+    assert.match(r.out, /hooks .*every Claude session/i);
+    assert.match(r.out, /PreToolUse \(Bash\): node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/guard\.mjs"/);
+  }
 });

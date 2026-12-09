@@ -1,7 +1,7 @@
 // pr-pulse's pure parts: which tabs to watch, what each pr-watch line says, when to stop, how long to wait.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { watchedTabs, eventText, ended, backoff, watchRef, changes } from "../../mods/pr-pulse/pulse.js";
+import { watchedTabs, eventText, ended, backoff, watchRef, changes, summarize, cliOf } from "../../mods/pr-pulse/pulse.js";
 
 test("watches the queue's PRs that have an agent tab, by owner/repo#N", () => {
   const tabs = { "machinemetrics/api#506": { space: "s", tab: "t1", terminal: "term-1" }, "machinemetrics/web#7": { space: "s", tab: "t2", terminal: null } };
@@ -52,4 +52,28 @@ test("changes: watchers to start for new tabs, to stop for tabs gone", () => {
   const { start, stop } = changes(new Set(["a", "b"]), [{ key: "b" }, { key: "c" }]);
   assert.deepEqual(start.map((w) => w.key), ["c"]);
   assert.deepEqual(stop, ["a"]);
+});
+
+test("a restated end ('(unchanged)') ends the watch but makes no toast", () => {
+  assert.equal(eventText("api#506", "STATE MERGED (unchanged)"), null);
+  assert.ok(ended("STATE MERGED (unchanged)"));
+  assert.equal(summarize("api#506", ["STATE CLOSED (unchanged)"]), null);
+});
+
+test("one poll's events make one toast", () => {
+  assert.deepEqual(summarize("api#506", ["COMMENT carol: ping"]), { title: "api#506: carol commented", body: "ping" });
+  const many = summarize("api#506", ["REVIEW alice CHANGES_REQUESTED @1a2b3c4: see", "INLINE alice a.js:1: x", "INLINE alice b.js:2: y", "watching"]);
+  assert.equal(many.title, "api#506: 3 updates");
+  assert.equal(many.body, "alice requested changes · alice commented · alice commented");
+  assert.equal(summarize("api#506", ["watching api#506"]), null);
+});
+
+test("changes leaves out PRs whose watch ended", () => {
+  const { start } = changes(new Set(), [{ key: "a" }, { key: "b" }], new Set(["a"]));
+  assert.deepEqual(start.map((w) => w.key), ["b"]);
+});
+
+test("cliOf: pr-watch's cli.mjs from its run script, or the cli itself", () => {
+  assert.equal(cliOf("/x/pr-watch/run"), "/x/pr-watch/src/cli.mjs");
+  assert.equal(cliOf("/x/pr-watch/src/cli.mjs"), "/x/pr-watch/src/cli.mjs");
 });
