@@ -210,7 +210,7 @@ export class Graph {
     this.commits = commits; this.rows = rows; this.lanes = width;
     this.labels = new Map(commits.map((c) => [c.hash, labelsOf(c, this.remotes, this.worktrees)]));
     this.index = new Map(commits.map((c, i) => [c.hash, i]));
-    this.ctx = { root: this.root, on: this.on, current: this.current, head: this.head, branches: this.branches, tracking: this.tracking, worktrees: this.worktrees ?? {}, mainRoot: this.mainRoot ?? null, remotes: this.remoteNames, overlay: this.overlay, space: this.home };
+    this.ctx = { root: this.root, on: this.on, current: this.current, head: this.head, branches: this.branches, tracking: this.tracking, worktrees: this.worktrees ?? {}, mainRoot: this.mainRoot ?? null, worktreeDir: this.worktreeDir ?? null, homeDir: this.homeDir ?? null, remotes: this.remoteNames, overlay: this.overlay, space: this.home };
     this.state = commits.length ? "ready" : "empty"; this.error = null;
     if (this.selected && !this.index.has(this.selected)) { this.selected = null; this.details = null; this.diff = null; }
     if (this.search?.query) this.indexMatches();

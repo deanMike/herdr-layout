@@ -1,6 +1,7 @@
 // Modified by Jochen Rau, 2026-11, from rabeeh-ta/herdr-git-graph: see NOTICE.md in this folder.
 // Reading a folder's repository state for the graph: log, branches, status (moved out of graph.js).
-import { exec, shared } from "herdr";
+import { exec, shared, home } from "herdr";
+import { worktreeTemplate } from "./lib/settings.js";
 import { STATUS, logArgs, parseLog, parseStatus, BRANCHES, parseBranches, READ, REV_PARSE, parseRevParse, childrenFirst } from "./git.js";
 import { REPO_STATUS, LATEST_TAG, parseRepoStatus } from "./repos.js";
 import { PAGE, scopeOf } from "./common.js";
@@ -12,7 +13,7 @@ export const folderState = () => ({
   state: "loading", root: null, on: null, cwd: null, error: null,
   workspace: null, statuses: new Map(), opened: null, skipped: false,
   base: [], commits: [], rows: [], lanes: 1, labels: new Map(), index: new Map(), hasMore: false, limit: PAGE, files: [], ctx: null,
-  head: null, current: null, branches: [], tracking: {}, worktrees: {}, mainRoot: null, remoteNames: [], signature: null, refSignature: null, scope: null, moreAsked: null,
+  head: null, current: null, branches: [], tracking: {}, worktrees: {}, mainRoot: null, worktreeDir: null, homeDir: null, remoteNames: [], signature: null, refSignature: null, scope: null, moreAsked: null,
   selected: null, details: null, diff: null,
 });
 
@@ -20,8 +21,9 @@ export const folderState = () => ({
 // answers from any subfolder, and status names paths from the repository root.
 export async function readFolder(cwd, on, { all, remotes, limit, revs = null }) {
   const git = (args) => exec("git", [...READ, ...args], { cwd, on });
-  const [rev, log, branches, remoteNames, status] = await Promise.all([
-    git(REV_PARSE), readLog(git, { all, remotes, limit, revs }, JSON.stringify([cwd, on])), git(BRANCHES), git(["remote"]), git(STATUS)]);
+  const [rev, log, branches, remoteNames, status, worktreeDir] = await Promise.all([
+    git(REV_PARSE), readLog(git, { all, remotes, limit, revs }, JSON.stringify([cwd, on])), git(BRANCHES), git(["remote"]), git(STATUS),
+    on ? null : worktreeTemplate().catch(() => null)]);
   const where = parseRevParse(rev.stdout);
   if (!where) return { state: "norepo", cwd, on };
   const { root, head } = where;
@@ -35,7 +37,7 @@ export async function readFolder(cwd, on, { all, remotes, limit, revs = null }) 
   if (log.error && head) throw new Error(log.error);
   const refSignature = [rev.stdout, current ?? "", branches.stdout, remoteNames.stdout].join("\0");
   return {
-    root, mainRoot, on, cwd, base: log.base, limit, hasMore: log.hasMore, head, current,
+    root, mainRoot, on, cwd, worktreeDir, homeDir: on ? null : home(), base: log.base, limit, hasMore: log.hasMore, head, current,
     branches: parsed.names, tracking: parsed.tracking, worktrees: parsed.worktrees,
     remoteNames: remoteNames.stdout.split("\n").filter(Boolean),
     files: status.code === 0 ? parseStatus(status.stdout) : [],

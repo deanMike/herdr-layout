@@ -1,7 +1,7 @@
 // git-graph's git plumbing (git.js, execute.js): run with `node --test 'tests/unit/*.test.mjs'`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { READ, commandsFor, parseBranches, menuFor, worktreePath, parseStatus, splitRemote, childrenFirst, parseRevParse, REV_PARSE, logArgs, removeDialog } from "../../mods/git-graph/git.js";
+import { READ, commandsFor, parseBranches, menuFor, worktreePath, parseStatus, splitRemote, childrenFirst, parseRevParse, REV_PARSE, logArgs, removeDialog, fillWorktree, worktreeShown, doneText, dialogFor } from "../../mods/git-graph/git.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -55,6 +55,37 @@ test("branches: tracking, ahead/behind, worktrees elsewhere", () => {
 test("new worktrees go in .worktrees of the main checkout, slashes as dashes", () => {
   assert.equal(worktreePath(ctx(), "feat/csv-export"), "/r/main/.worktrees/feat-csv-export");
   assert.equal(worktreePath(ctx({ mainRoot: null, root: "/r" }), "x"), "/r/.worktrees/x");
+});
+
+const tpl = (over = {}) => ctx({ worktreeDir: "~/Code/worktrees/{repo}/{branch}", homeDir: "/Users/me", ...over });
+
+test("worktree_dir: {repo} is the main checkout's folder, {branch} with dashes, ~ expanded", () => {
+  assert.equal(worktreePath(tpl({ mainRoot: "/r/api", root: "/r/api-wt" }), "feat/csv"), "/Users/me/Code/worktrees/api/feat-csv");
+  assert.equal(worktreePath(tpl({ mainRoot: null, root: "/src/api" }), "x"), "/Users/me/Code/worktrees/api/x");
+  assert.equal(fillWorktree("/w/{repo}/{branch}", "/src/api", "a/b/c"), "/w/api/a-b-c");
+});
+
+test("worktree_dir without {branch} gets the branch as its last folder", () => {
+  assert.equal(worktreePath(tpl({ worktreeDir: "~/wt/", mainRoot: "/r/api" }), "feat/x"), "/Users/me/wt/feat-x");
+});
+
+test("worktree_dir falls back to .worktrees: relative, ~ with no home, another machine, empty", () => {
+  for (const over of [{ worktreeDir: "wt/{branch}" }, { homeDir: null }, { on: "box" }, { worktreeDir: "  " }, { worktreeDir: null }]) {
+    assert.equal(worktreePath(tpl(over), "feat/x"), "/r/main/.worktrees/feat-x", JSON.stringify(over));
+  }
+});
+
+test("the new worktree's folder is shown with ~, or inside the repo as .worktrees/…", () => {
+  assert.equal(worktreeShown(tpl({ mainRoot: "/r/api" }), "feat/x"), "~/Code/worktrees/api/feat-x");
+  assert.equal(worktreeShown(ctx(), "feat/x"), ".worktrees/feat-x");
+  assert.equal(doneText({ type: "checkout", name: "feat/x" }, { where: "worktree" }, tpl({ mainRoot: "/r/api" })), "feat/x is in ~/Code/worktrees/api/feat-x");
+  const where = dialogFor({ type: "checkout", name: "feat/x" }, tpl({ mainRoot: "/r/api" })).choice.options.find((o) => o.value === "worktree");
+  assert.match(where.detail, /~\/Code\/worktrees\/api\/<branch>/);
+});
+
+test("checkout in a new worktree uses worktree_dir", () => {
+  const [cmd] = commandsFor({ type: "checkout", name: "feat/x" }, { where: "worktree" }, tpl({ mainRoot: "/r/api" }));
+  assert.deepEqual(cmd, ["worktree", "add", "/Users/me/Code/worktrees/api/feat-x", "feat/x"]);
 });
 
 test("status: staged and untracked are told apart", () => {

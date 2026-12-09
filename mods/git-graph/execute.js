@@ -1,6 +1,6 @@
 // Action execution is separate from the UI so context checks can be tested
 // against disposable repositories. exec has Herdr's (program, argv, options) shape.
-import { READ, commandsFor, gitError } from "./git.js";
+import { READ, commandsFor, gitError, WORKTREES } from "./git.js";
 import { customRemove, unmerged } from "./lib/worktree.js";
 
 // Commands that reach a remote: no credential prompt (it would wait unseen until the timeout, as the
@@ -35,16 +35,16 @@ export async function executeAction(action, values, ctx, exec) {
       return { ok: false, message: "There are unresolved merge conflicts. Resolve them first, or untick \"Stage every change\" to let git decide." };
     }
   }
-  // Local change: new worktrees go in .worktrees/, which the main checkout's status
-  // shouldn't list: info/exclude (shared by every worktree, never committed) gets it once.
+  // Local change: new worktrees go in .worktrees/ (unless worktree_dir puts them elsewhere), which the main
+  // checkout's status shouldn't list: info/exclude (shared by every worktree, never committed) gets it once.
   const adding = commands.find((c) => c[0] === "worktree" && c[1] === "add");
   if (adding) {
     // git makes a -b branch before it finds the folder taken, and leaves it behind: look first.
     const path = adding[adding.length - 2]; // worktree add [options] <path> <commit-ish>
     const taken = await exec("test", ["-e", path], { cwd: ctx.root, on: ctx.on });
-    if (taken.code === 0) return { ok: false, message: `The folder ${path.split("/").pop()} already exists in .worktrees: remove it, or pick another branch name.\n\n${path}` };
-    const file = await git([...READ, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
-    if (file.code === 0) {
+    if (taken.code === 0) return { ok: false, message: `The folder ${path.split("/").pop()} already exists: remove it, or pick another branch name.\n\n${path}` };
+    const file = path.startsWith(`${ctx.mainRoot ?? ctx.root}/${WORKTREES}/`) ? await git([...READ, "rev-parse", "--path-format=absolute", "--git-common-dir"]) : null;
+    if (file?.code === 0) {
       await exec("sh", ["-c", 'mkdir -p "$1/info" && { grep -qxF "/.worktrees/" "$1/info/exclude" 2>/dev/null || printf "\\n/.worktrees/\\n" >> "$1/info/exclude"; }', "sh", file.stdout.trim()], { cwd: ctx.root, on: ctx.on });
     }
   }

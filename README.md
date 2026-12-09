@@ -361,6 +361,10 @@ The layout works without settings. These can be set in `~/.config/herdr-app/data
   space, the one shown).
 - `pr_flow`: the `pr-flow.mjs` the PR board runs (default: the newest installed pr-flow plugin);
   `pr_flow_state`: another pr-flow state folder (the demo uses its own copy).
+- `worktree_dir`: where the git graph makes new worktrees, as a template: `"~/Code/worktrees/{repo}/{branch}"`
+  puts `feat/csv` of the `api` repository in `~/Code/worktrees/api/feat-csv` (`{repo}` is the main checkout's
+  folder name, `/` in a branch becomes `-`; without `{branch}`, the branch is the last folder). Default: the
+  repository's own `.worktrees/`. Only for repositories on this computer.
 - `auto_clean_worktrees`: `false` keeps merged worktrees until you clean them up yourself (default: they go by
   themselves when that loses nothing).
 

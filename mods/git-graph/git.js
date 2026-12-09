@@ -269,12 +269,36 @@ export const worktreeOf = (ctx, name) => {
 const folderName = (path) => path.split("/").filter(Boolean).pop();
 // Local change: where a new worktree for a branch goes: <main checkout>/.worktrees/<branch>,
 // slashes as dashes ("feat/csv" → .worktrees/feat-csv). Kept out of git status by info/exclude.
+// The `worktree_dir` setting puts them elsewhere, as a template: "~/Code/worktrees/{repo}/{branch}", {repo} the
+// main checkout's folder name. Only on this computer (another machine's home and folders differ).
 export const WORKTREES = ".worktrees";
-export const worktreePath = (ctx, branch) => `${ctx.mainRoot ?? ctx.root}/${WORKTREES}/${branch.replaceAll("/", "-")}`;
+const dashed = (branch) => branch.replaceAll("/", "-");
+// The template filled in; one without {branch} gets the branch as its last folder.
+export function fillWorktree(template, repoRoot, branch) {
+  const t = template.includes("{branch}") ? template : `${template.replace(/\/+$/, "")}/{branch}`;
+  return t.replaceAll("{repo}", folderName(repoRoot) ?? "repo").replaceAll("{branch}", dashed(branch)).replace(/\/+$/, "");
+}
+// The setting's template when it applies: a string starting at / or ~ (with the home known), on this computer.
+const template = (ctx) => {
+  const t = typeof ctx.worktreeDir === "string" ? ctx.worktreeDir.trim() : "";
+  if (!t || ctx.on) return null;
+  if (t.startsWith("/")) return t;
+  return /^~(\/|$)/.test(t) && typeof ctx.homeDir === "string" && ctx.homeDir.startsWith("/") ? t : null;
+};
+const mainOf = (ctx) => ctx.mainRoot ?? ctx.root;
+export const worktreePath = (ctx, branch) => {
+  const t = template(ctx);
+  return t ? fillWorktree(t, mainOf(ctx), branch).replace(/^~(?=\/|$)/, ctx.homeDir) : `${mainOf(ctx)}/${WORKTREES}/${dashed(branch)}`;
+};
+// The new worktree's folder as dialogs and toasts say it: ~/… for the setting's, .worktrees/… for the default.
+export const worktreeShown = (ctx, branch) => {
+  const t = template(ctx);
+  return t ? fillWorktree(t, mainOf(ctx), branch) : `${WORKTREES}/${dashed(branch)}`;
+};
 // Here, or in a new worktree: the choice every checkout and new branch offers.
-const whereChoice = (value, extra = []) => ({ id: "where", label: "Where", value, options: [...extra,
+const whereChoice = (ctx, value, extra = []) => ({ id: "where", label: "Where", value, options: [...extra,
   { value: "here", label: "Here", detail: "Switch this folder to it" },
-  { value: "worktree", label: "New worktree", detail: `${WORKTREES}/<branch>, opened in a tab here` }] });
+  { value: "worktree", label: "New worktree", detail: `${worktreeShown(ctx, "<branch>")}, opened in a tab here` }] });
 // The worktree an action makes, as { path, branch }, or null.
 export function createdWorktree(a, v = {}, ctx = {}) {
   if (v.where !== "worktree") return null;
@@ -447,14 +471,14 @@ export function removeDialog(a, ctx) {
 export function dialogFor(action, ctx) {
   const cur = currentName(ctx), a = action;
   switch (a.type) {
-    case "checkout": return { title: "Checkout branch", detail: `Check out ${a.name}.`, choice: whereChoice("here"), confirm: "Checkout" };
+    case "checkout": return { title: "Checkout branch", detail: `Check out ${a.name}.`, choice: whereChoice(ctx, "here"), confirm: "Checkout" };
     case "checkoutRemote": return { title: "Checkout remote branch", detail: `Create a local branch that tracks ${a.name}, and check it out.`,
-      inputs: [{ id: "name", label: "Local branch name", value: a.branch }], choice: whereChoice("here"), confirm: "Checkout" };
+      inputs: [{ id: "name", label: "Local branch name", value: a.branch }], choice: whereChoice(ctx, "here"), confirm: "Checkout" };
     case "removeWorktree": return removeDialog(a, ctx);
     case "checkoutCommit": return { title: "Checkout commit", detail: `Check out commit ${a.short}? You'll be on a detached HEAD: new commits belong to no branch until you create one.`, confirm: "Checkout" };
     case "createBranch": return { title: "New branch", detail: `At commit ${a.short}.`,
       inputs: [{ id: "name", label: "Branch name", value: "" }],
-      choice: whereChoice("here", [{ value: "none", label: "Just create it", detail: "Stay where you are" }]), confirm: "Create" };
+      choice: whereChoice(ctx, "here", [{ value: "none", label: "Just create it", detail: "Stay where you are" }]), confirm: "Create" };
     case "addTag": return { title: "Add tag", detail: `At commit ${a.short}.`,
       inputs: [{ id: "name", label: "Tag name", value: "" }, { id: "message", label: "Message (makes an annotated tag)", value: "", optional: true }], confirm: "Add tag" };
     case "renameBranch": return { title: "Rename branch", detail: `Rename ${a.name}.`, inputs: [{ id: "name", label: "New name", value: a.name }], confirm: "Rename" };
@@ -622,15 +646,15 @@ export function commandsFor(a, v = {}, ctx = {}) {
   }
 }
 
-export function doneText(a, v = {}) {
+export function doneText(a, v = {}, ctx = {}) {
   const name = String(v.name ?? "").trim();
   switch (a.type) {
-    case "checkout": return v.where === "worktree" ? `${a.name} is in ${WORKTREES}/${a.name.replaceAll("/", "-")}` : `Checked out ${a.name}`;
+    case "checkout": return v.where === "worktree" ? `${a.name} is in ${worktreeShown(ctx, a.name)}` : `Checked out ${a.name}`;
     case "removeWorktree": return `Removed the worktree ${folderName(a.path)}${a.kept ? "" : [(v.branch || v.branchForce) && ` the branch ${a.name}`,
       v.remoteBranch && ` ${a.remote.remote}/${a.remote.branch}`].filter(Boolean).map((s, i, all) => (i === all.length - 1 ? " and" : ",") + s).join("")}`;
-    case "checkoutRemote": return v.where === "worktree" ? `Created ${name} in ${WORKTREES}/${name.replaceAll("/", "-")}, tracking ${a.name}` : `Checked out ${name}, tracking ${a.name}`;
+    case "checkoutRemote": return v.where === "worktree" ? `Created ${name} in ${worktreeShown(ctx, name)}, tracking ${a.name}` : `Checked out ${name}, tracking ${a.name}`;
     case "checkoutCommit": return `Checked out ${a.short}`;
-    case "createBranch": return v.where === "worktree" ? `Created ${name} in ${WORKTREES}/${name.replaceAll("/", "-")}` : v.where === "here" ? `Created and checked out ${name}` : `Created branch ${name}`;
+    case "createBranch": return v.where === "worktree" ? `Created ${name} in ${worktreeShown(ctx, name)}` : v.where === "here" ? `Created and checked out ${name}` : `Created branch ${name}`;
     case "addTag": return `Tagged ${a.short} as ${name}`;
     case "renameBranch": return `Renamed ${a.name} to ${name}`;
     case "deleteBranch": return `Deleted branch ${a.name}${v.remoteBranch && !a.kept ? ` and ${a.remote.remote}/${a.remote.branch}` : ""}`;
