@@ -1,0 +1,107 @@
+#!/usr/bin/env node
+// update-pr-flow: install the newest pr-flow from the company marketplace, and only pr-flow.
+//
+//   update-pr-flow [--dry-run] [--ref origin/main]
+//
+// Fetches the marketplace clone (PR_FLOW_MARKETPLACE, default ~/Code/mm-plugin-marketplace) and copies
+// plugins/pr-flow at the ref into Claude Code's plugin cache as pr-flow/<version>, without touching the clone's
+// checkout. Then registers that version in plugins/installed_plugins.json as Claude Code does and enables
+// pr-flow@mm-plugin-marketplace in settings.json, after saving each as <file>.bak-update-pr-flow (once: the
+// backup is the file before the first update). Restart Claude Code sessions to load it.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const KEY = "pr-flow@mm-plugin-marketplace";
+const args = process.argv.slice(2);
+const dryRun = args.includes("--dry-run");
+const ref = args.includes("--ref") ? args[args.indexOf("--ref") + 1] : "origin/main";
+const home = os.homedir();
+const expand = (p) => p.replace(/^~(?=\/|$)/, home);
+const repo = expand(process.env.PR_FLOW_MARKETPLACE || "~/Code/mm-plugin-marketplace");
+const config = process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
+const plugins = path.join(config, "plugins");
+const installedFile = path.join(plugins, "installed_plugins.json");
+const settingsFile = path.join(config, "settings.json");
+
+const fail = (message) => { console.error(`update-pr-flow: ${message}`); process.exit(1); };
+const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+
+function readJson(file, ifMissing) {
+  let text;
+  try { text = fs.readFileSync(file, "utf8"); } catch (e) {
+    if (e.code === "ENOENT" && ifMissing !== undefined) return { value: ifMissing, text: null };
+    fail(`can't read ${file} (${e.code}); nothing changed`);
+  }
+  try {
+    const value = JSON.parse(text);
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+    return { value, text };
+  } catch { fail(`${file} isn't valid JSON; nothing changed`); }
+}
+
+// Private from the first byte (settings.json can hold keys), then the old file's permissions, then swapped in.
+// Through a symlink: the file it points to is written, and the link stays.
+function writeFile(file, text) {
+  const real = fs.existsSync(file) ? fs.realpathSync(file) : file;
+  const tmp = `${real}.${process.pid}`;
+  fs.writeFileSync(tmp, text, { mode: 0o600 });
+  if (fs.existsSync(real)) fs.chmodSync(tmp, fs.statSync(real).mode & 0o777);
+  fs.renameSync(tmp, real);
+}
+function backupOnce(file, text) {
+  const backup = `${file}.bak-update-pr-flow`;
+  if (text === null || fs.existsSync(backup)) return;
+  fs.writeFileSync(backup, text, { mode: 0o600 });
+  fs.chmodSync(backup, fs.statSync(file).mode & 0o777);
+}
+
+if (!fs.existsSync(path.join(repo, ".git"))) fail(`no marketplace clone at ${repo} (set PR_FLOW_MARKETPLACE)`);
+try { git("fetch", "-q", "origin"); } catch (e) { console.error(`update-pr-flow: fetch failed, using ${ref} as it is (${String(e.stderr || e.message).trim().split("\n").pop()})`); }
+let version, sha;
+try {
+  version = JSON.parse(git("show", `${ref}:plugins/pr-flow/.claude-plugin/plugin.json`)).version;
+  sha = git("rev-parse", ref).trim();
+} catch { fail(`no plugins/pr-flow at ${ref} in ${repo}`); }
+if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) fail(`pr-flow's plugin.json at ${ref} has no version`);
+
+const installed = readJson(installedFile, { version: 2, plugins: {} });
+const settings = readJson(settingsFile, {});
+const entries = Array.isArray(installed.value.plugins?.[KEY]) ? installed.value.plugins[KEY] : [];
+const current = entries.find((e) => e?.scope === "user") ?? null;
+const dest = path.join(plugins, "cache", "mm-plugin-marketplace", "pr-flow", version);
+const enabled = settings.value.enabledPlugins?.[KEY] === true;
+
+if (current?.version === version && current?.installPath === dest && fs.existsSync(path.join(dest, "scripts", "pr-flow.mjs")) && enabled) {
+  console.log(`pr-flow ${version} is installed already and enabled`);
+  process.exit(0);
+}
+const from = current?.version ?? "none";
+if (dryRun) {
+  console.log(`would copy pr-flow ${version} (${sha.slice(0, 7)}) to ${dest}\nwould register it in ${installedFile} (was ${from})${enabled ? "" : `\nwould enable ${KEY} in ${settingsFile}`}`);
+  process.exit(0);
+}
+
+// The tree: git archive of the folder alone, unpacked next to its place and moved in.
+const tmp = `${dest}.tmp-${process.pid}`;
+fs.rmSync(tmp, { recursive: true, force: true });
+fs.mkdirSync(tmp, { recursive: true });
+try {
+  const tar = execFileSync("git", ["-C", repo, "archive", ref, "plugins/pr-flow"], { maxBuffer: 512 * 1024 * 1024 });
+  execFileSync("tar", ["-x", "-C", tmp, "--strip-components=2"], { input: tar });
+} catch (e) { fs.rmSync(tmp, { recursive: true, force: true }); fail(`couldn't unpack pr-flow: ${e.message}`); }
+fs.rmSync(dest, { recursive: true, force: true });
+fs.renameSync(tmp, dest);
+
+const now = new Date().toISOString();
+const entry = { ...(current ?? { scope: "user", installedAt: now }), installPath: dest, version, lastUpdated: now, gitCommitSha: sha };
+installed.value.plugins = { ...(installed.value.plugins ?? {}), [KEY]: [entry, ...entries.filter((e) => e !== current)] };
+if (fs.existsSync(installedFile)) backupOnce(installedFile, installed.text);
+writeFile(installedFile, `${JSON.stringify(installed.value, null, 2)}\n`);
+if (!enabled) {
+  if (fs.existsSync(settingsFile)) backupOnce(settingsFile, settings.text);
+  settings.value.enabledPlugins = { ...(settings.value.enabledPlugins ?? {}), [KEY]: true };
+  writeFile(settingsFile, `${JSON.stringify(settings.value, null, 2)}\n`);
+}
+console.log(`pr-flow ${from} → ${version} (${sha.slice(0, 7)}), enabled. Restart Claude Code sessions to load it.`);

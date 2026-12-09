@@ -177,6 +177,11 @@ For pull requests managed with pr-flow, a Claude Code plugin that keeps one queu
 review and the PRs you wrote, and does the review, fix and merge work through agents. pr-flow isn't
 public yet; without it the pane says so and the rest of the layout works as before.
 
+`bin/update-pr-flow` installs the newest pr-flow from a clone of the company marketplace
+(`~/Code/mm-plugin-marketplace`, or `PR_FLOW_MARKETPLACE`): it copies `plugins/pr-flow` from `origin/main` into
+Claude Code's plugin cache without changing the clone's checkout, registers it and enables it, after saving
+`installed_plugins.json` and `settings.json` as `*.bak-update-pr-flow`. `--dry-run` says what it would do.
+
 **The pane (⌘⇧R)** is grouped by your next move. **Your move** lists the PRs waiting on you, by
 what to do (decide, fix, review, answer feedback, merge, get ready; review covers every step of a
 review, posting your comments too), in one order by repository and number, each in
