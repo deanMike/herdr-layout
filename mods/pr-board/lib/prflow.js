@@ -158,6 +158,34 @@ reviewedSha:r.last_reviewed_sha||null,open:sev,reasons:r.reasons||[],author:s.au
 reviewers:Object.entries(last).map(([who,state])=>({who,state})),lastPush:s.lastPushAt||null,updated:s.updatedAt||null,rounds:r.rounds||0,about:e,
 files:s.size?s.size.files:null}}catch{}}process.stdout.write(JSON.stringify({me:conf.login||null,prs:out}))`;
 
+// Whether each colleague's PR is yours personally (pr-flow's record: requested from you by name, now or at any
+// point, or assigned to you) rather than only ever requested from a team: { key: true | false }.
+const PERSONAL = `const fs=require("fs"),p=require("path");const d=p.join(process.argv[1],"prs");const out={};
+for(const f of fs.readdirSync(d)){if(!f.endsWith(".json"))continue;try{const r=JSON.parse(fs.readFileSync(p.join(d,f),"utf8"));
+const v=r.personal??(r.snapshot||{}).personal;if(r.key&&typeof v==="boolean")out[r.key]=v}catch{}}process.stdout.write(JSON.stringify(out))`;
+async function personalOf() {
+  const s = await prflowSetup();
+  if (s.error) return null;
+  return json(await exec(s.node, ["-e", PERSONAL, await stateDir()], { timeout: 15000, on: s.on }).catch(() => ({ code: -1 })));
+}
+
+// The listing without the colleagues' PRs that only a team was asked to review (personal false; unknown stays):
+// { data, hidden }. Sections left empty go; `tracked` counts what stays. The setting pr_team_requests: "hide".
+export function withoutTeam(data, personal) {
+  if (!personal || !Array.isArray(data?.sections)) return { data, hidden: 0 };
+  let hidden = 0;
+  const sections = data.sections.map((sec) => {
+    const items = (sec.items ?? []).filter((it) => {
+      const team = it.role !== "author" && personal[it.key] === false;
+      if (team) hidden += 1;
+      return !team;
+    });
+    return { ...sec, items };
+  }).filter((sec) => sec.items.length);
+  if (!hidden) return { data, hidden: 0 };
+  return { data: { ...data, sections, ...(typeof data.tracked === "number" ? { tracked: data.tracked - hidden } : {}) }, hidden };
+}
+
 // stderr lines worth showing (an older pr-flow's warnings): colours and stack frames left out, the last three.
 const stderrWarnings = (err) => (err ?? "").split("\n").map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim()).filter((l) => l && !/^\s*at /.test(l)).slice(-3);
 
@@ -199,7 +227,10 @@ export async function readQueue({ sync = false, maxAge = "10m" } = {}) {
   }
   // pr-flow's jobs (capability `jobs`): running and queued, then the last ended ones, for the rows' progress.
   const jobs = (await capabilities()).has("jobs") ? json(await prflow(["job", "list", "--json"], { timeout: 15000 }))?.jobs : null;
-  const out = { at: Date.now(), data, ...got, jobs: Array.isArray(jobs) ? jobs : [] };
+  // Team requests left out when the settings say so: only what you were asked by name, or assigned, is listed.
+  let shown = data, hiddenTeam = 0;
+  if ((await readSettings()).pr_team_requests === "hide") ({ data: shown, hidden: hiddenTeam } = withoutTeam(data, await personalOf()));
+  const out = { at: Date.now(), data: shown, hiddenTeam, ...got, jobs: Array.isArray(jobs) ? jobs : [] };
   setShared(QUEUE, out);
   return out;
 }

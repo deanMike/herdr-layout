@@ -238,3 +238,23 @@ test("an approved PR's Atlantis step drops the plan's URL: the card links it", (
     next_step: { text: "Approved: apply with Atlantis (plan: https://github.com/o/r/pull/605#issuecomment-1)", problem: false } };
   assert.equal(nextStep(row("MY_MERGE", view, {})).text, "Approved: apply with Atlantis");
 });
+
+test("team requests: a colleague's PR only ever requested from a team is left out, with the count", async () => {
+  const { withoutTeam } = await import("../../lib/prflow.js");
+  const data = { tracked: 5, sections: [
+    { title: "Review · ready", items: [{ key: "o/a#1", role: "reviewer" }, { key: "o/b#2", role: "reviewer" }, { key: "o/c#3", role: "reviewer" }] },
+    { title: "Review · dormant", items: [{ key: "o/d#4", role: "reviewer" }] },
+    { title: "Your PRs", items: [{ key: "o/e#5", role: "author" }] }] };
+  // personal: requested by name now or once, or assigned (pr-flow's record); unknown counts as yours.
+  const { data: out, hidden } = withoutTeam(data, { "o/a#1": true, "o/b#2": false, "o/d#4": false, "o/e#5": false });
+  assert.equal(hidden, 2);
+  assert.deepEqual(out.sections.map((s) => [s.title, s.items.map((i) => i.key)]), [["Review · ready", ["o/a#1", "o/c#3"]], ["Your PRs", ["o/e#5"]]]);
+  assert.equal(out.tracked, 3);
+  assert.equal(data.sections[0].items.length, 3, "the listing read stays as it was");
+});
+
+test("team requests: nothing known, nothing hidden", async () => {
+  const { withoutTeam } = await import("../../lib/prflow.js");
+  const data = { sections: [{ title: "Review", items: [{ key: "o/a#1", role: "reviewer" }] }] };
+  assert.deepEqual(withoutTeam(data, null), { data, hidden: 0 });
+});

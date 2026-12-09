@@ -505,6 +505,8 @@ export default class PrBoard extends View {
           { id: "pr-needs", text: needs.length ? `${needs.length} need you` : "nothing needs you", color: needs.length ? t.ansi1 : t.dim,
             ...(heldAway && this.snap ? { tip: tipText(`${heldAway} still where ${heldAway > 1 ? "they were" : "it was"} (marked red): the order holds while the pointer is over the pane. Click to show ${heldAway > 1 ? "them" : "it"} in Your move now`),
               onClick: (cx) => { this.letGo = true; cx.notify(); } } : {}) },
+          ...(this.q?.hiddenTeam ? [{ id: "pr-team", text: `${this.q.hiddenTeam} team-only hidden`, color: t.dim,
+            tip: tipText("Review requests that only went to a team you're in, never to you by name, and aren't assigned to you. pr_team_requests in the settings shows them again.") }] : []),
           ...(this.newCount ? [{ id: "pr-new", text: `+${this.newCount} new`, color: t.accent, tip: "New in the queue: shown when the pointer leaves the pane (the order holds while you work in it)" }] : []),
           stale ? { id: "pr-synced", text: `${this.q?.data?.tracked ?? 0} tracked · ${stale.text}`, color: t.ansi3, tip: tipText(stale.tip) }
             : { id: "pr-synced", text: `${this.q?.data?.tracked ?? 0} tracked · synced ${synced}`, color: old ? t.ansi3 : t.dim,

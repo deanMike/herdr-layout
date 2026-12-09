@@ -369,6 +369,9 @@ The layout works without settings. These can be set in `~/.config/herdr-app/data
   `~/Code`, searched 4 levels deep). A home folder (`"~"`) is searched only 2 levels deep, and its
   Desktop, Documents, Downloads, Library and media folders are skipped.
 - `fleet`: the `fleet` command the fleet board runs (default: `fleet` on your PATH).
+- `pr_team_requests`: `"hide"` leaves out colleagues' PRs whose review was only ever requested from a team you're
+  in, never from you by name, and that aren't assigned to you (pr-flow's record says which); the board's header
+  says how many it hid. Default: shown.
 - `pr_space`: the space the PR board opens each PR's agent tab in (default `"PR Reviews"`; without such a
   space, the one shown).
 - `pr_flow`: the `pr-flow.mjs` the PR board runs (default: the newest installed pr-flow plugin);
