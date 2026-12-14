@@ -108,3 +108,15 @@ test("restore puts a folder moved aside back", () => {
   assert.equal(isLink(`${f.home}/mods/a`), false);
   assert.ok(existsSync(`${f.home}/mods/a/old.js`));
 });
+
+test("planLinks unlinks a mod whose folder has only Herdr's leftovers (no main.js)", () => {
+  const d = mkdtempSync(path.join(tmpdir(), "links-left-"));
+  const home = path.join(d, "home"), live = path.join(d, "live");
+  mkdirSync(path.join(home, "mods"), { recursive: true }); mkdirSync(path.join(live, "mods/real"), { recursive: true });
+  mkdirSync(path.join(live, "mods/gone/lib"), { recursive: true });
+  writeFileSync(path.join(live, "mods/real/main.js"), ""); writeFileSync(path.join(live, "mods/gone/jsconfig.json"), "{}");
+  symlinkSync(path.join(live, "mods/gone"), path.join(home, "mods/gone"));
+  const acts = planLinks({ home, live, shipped: new Set() });
+  assert.ok(acts.some((a) => a.op === "unlink" && a.path === path.join(home, "mods/gone")));
+  assert.ok(!acts.some((a) => a.op === "link" && a.path === path.join(home, "mods/gone")));
+});

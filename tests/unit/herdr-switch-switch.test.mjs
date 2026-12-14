@@ -212,3 +212,15 @@ test("I4: checks run before Herdr's links change", () => {
   // rollback touched the links so Herdr re-reads the branch that's back
   assert.ok(lstatSync(`${f.home}/mods/a`).mtimeMs > old.getTime() + 1000);
 });
+
+// A branch without a mod leaves its folder behind with only Herdr's git-ignored files (gpui-kit.d.ts,
+// jsconfig.json, lib/): not a mod, so not checked.
+test("listMods skips folders without a main.js", async () => {
+  const { listMods } = await import("../../tools/herdr-switch/switch.mjs");
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const d = mkdtempSync(`${tmpdir()}/listmods-`);
+  mkdirSync(`${d}/mods/real/lib`, { recursive: true }); writeFileSync(`${d}/mods/real/main.js`, "");
+  mkdirSync(`${d}/mods/gone/lib`, { recursive: true }); writeFileSync(`${d}/mods/gone/jsconfig.json`, "{}");
+  assert.deepEqual(listMods(d), ["real"]);
+});

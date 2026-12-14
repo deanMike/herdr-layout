@@ -12,7 +12,9 @@ import { paths, readJson, readJsonStrict, writeJsonAtomic, readState, writeState
 const label = (h) => h.branch ?? h.sha.slice(0, 7);
 const readBytes = (file) => (existsSync(file) ? readFileSync(file) : null);
 const putBytes = (file, bytes) => { if (bytes === null) rmSync(file, { force: true }); else writeFileSync(file, bytes); };
-const listMods = (live) => readdirSync(path.join(live, "mods"), { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => d.name);
+// A mod is a folder with a main.js (what herdr-app check needs); a branch without it leaves only Herdr's git-ignored files behind (not a mod).
+export const listMods = (live) => readdirSync(path.join(live, "mods"), { withFileTypes: true })
+  .filter((d) => d.isDirectory() && !d.name.startsWith(".") && existsSync(path.join(live, "mods", d.name, "main.js"))).map((d) => d.name);
 
 // The layout the branch is for: its first layouts/*.json that Herdr doesn't ship.
 function layoutName(files, shipped) {

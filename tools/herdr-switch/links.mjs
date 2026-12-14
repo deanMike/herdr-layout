@@ -8,7 +8,8 @@ import { readFileSync, readdirSync, lstatSync, readlinkSync, symlinkSync, unlink
 import path from "node:path";
 
 const KINDS = [
-  { dir: "mods", entries: (live) => list(`${live}/mods`).filter((n) => isDir(`${live}/mods/${n}`)), shippedName: (n) => n },
+  // A mod is a folder with a main.js; one a branch lacks keeps only Herdr's git-ignored files, and is unlinked.
+  { dir: "mods", entries: (live) => list(`${live}/mods`).filter((n) => isDir(`${live}/mods/${n}`) && existsSync(`${live}/mods/${n}/main.js`)), shippedName: (n) => n },
   { dir: "layouts", entries: (live) => list(`${live}/layouts`).filter((n) => n.endsWith(".json")), shippedName: (n) => `layout:${n.replace(/\.json$/, "")}` },
 ];
 
