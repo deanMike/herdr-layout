@@ -6,6 +6,7 @@
   },
   "type": "row",
   "link_handlers": [
+    "edge-link",
     "file-browser"
   ],
   "children": [

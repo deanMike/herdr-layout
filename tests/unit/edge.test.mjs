@@ -213,3 +213,61 @@ test("openEdge waits with the given sleep, not setTimeout", async () => {
     assert.equal(calls[1][0], "tab.new");
   } finally { globalThis.setTimeout = saved; delete globalThis.__herdrStubs; }
 });
+
+// Task 4: mods/edge-link/link.js.
+const { handleLink } = await import("../../mods/edge-link/link.js");
+const click = (url) => ({ link: { kind: "url", raw: url, url }, source: { terminal: "t1", machine: null, cwd: null, pane: null, tab: null, space: null } });
+
+function stubLink({ cache, balena }) {
+  const calls = [], list = [];
+  globalThis.__herdrStubs = {
+    home: () => "/Users/u", appHome: () => "/app", readTextFile: async () => "{}",
+    shared: (k) => (k === "edge.devices" ? cache : undefined),
+    spaces: () => list,
+    run: (name, args) => { calls.push([name, args]); if (name === "space.new") list.push({ id: "new", name: args.name }); return null; },
+    exec: async (cmd, args) => {
+      if (cmd === "sleep") return { code: 0, stdout: "", stderr: "" };
+      calls.push(["exec", args]);
+      if (balena instanceof Error) throw balena;
+      return balena ?? { code: 1, stdout: "", stderr: "Login required" };
+    },
+  };
+  return calls;
+}
+
+test("edge-link passes on files and other URLs", async () => {
+  const calls = stubLink({});
+  try {
+    assert.equal(await handleLink({ link: { kind: "file", raw: "x.js", path: "/x.js" }, source: {} }), "pass");
+    assert.equal(await handleLink(click("https://example.com/devices/0123abcd")), "pass");
+    assert.equal(await handleLink(click("https://dashboard.balena-cloud.com/fleets/1")), "pass");
+    assert.equal(calls.length, 0);
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("edge-link opens a cached device by its dashboard link", async () => {
+  const devices = parseDevices(FIXTURE);
+  const calls = stubLink({ cache: { at: Date.now(), devices } });
+  try {
+    assert.equal(await handleLink(click(`https://dashboard.balena-cloud.com/devices/${U2}/summary`)), "handled");
+    assert.deepEqual(calls.find((c) => c[0] === "space.new")[1].name, "edge: mill-1");
+    assert.ok(!calls.some((c) => c[0] === "exec"));
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("edge-link: a device not in the cache is named by balena, else by its short UUID", async () => {
+  const one = { uuid: U1, device_name: "lathe-9", is_online: true, belongs_to__application: [{ app_name: "acme" }] };
+  let calls = stubLink({ balena: { code: 0, stdout: JSON.stringify(one), stderr: "" } });
+  try {
+    assert.equal(await handleLink(click(`https://dashboard.balena-cloud.com/devices/${U1}`)), "handled");
+    assert.equal(calls.find((c) => c[0] === "space.new")[1].name, "edge: lathe-9");
+    assert.deepEqual(calls.find((c) => c[0] === "exec")[1], ["-lc", 'balena device "$1" --json', "zsh", U1]);
+  } finally { delete globalThis.__herdrStubs; }
+  for (const balena of [undefined, new Error("timed out")]) {
+    calls = stubLink({ balena });
+    try {
+      assert.equal(await handleLink(click(`https://dashboard.balena-cloud.com/devices/${U1}/logs`)), "handled");
+      assert.equal(calls.find((c) => c[0] === "space.new")[1].name, "edge: 0123abc");
+    } finally { delete globalThis.__herdrStubs; }
+  }
+});

@@ -1,0 +1,2 @@
+{ "place": "none", "title": "Edge links",
+  "link_handlers": [{ "kind": "url", "pattern": "^https?://dashboard\\.balena-cloud\\.com/devices/" }] }
