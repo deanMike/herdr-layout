@@ -15,6 +15,7 @@ const ERRORS = {
   login: "Not logged in to balena. Run `balena login` in a terminal, then press r.",
   missing: "The balena CLI isn't installed (https://github.com/balena-io/balena-cli).",
   timeout: "balena didn't answer in 20 s. Press r to try again.",
+  parse: "balena's answer wasn't a device list (something printed first?). Press r to try again.",
 };
 const ago = (t) => {
   if (!t) return "never";
@@ -71,7 +72,8 @@ export default class EdgePicker extends View {
 
   open(cx) {
     const d = this.target();
-    if (!d) return;
+    if (!d || this.opening) return; // one open per dialog: a second ⏎ or click waits for the first
+    this.opening = true;
     // The space first, then the dialog closes: closing it ends this mod, and any task still waiting with it.
     const overlay = props()?.overlay;
     cx.spawn(async (cx) => {

@@ -68,16 +68,17 @@ export function dashboardUuid(url) {
   return m ? m[1].toLowerCase() : null;
 }
 
-// "edge: <name>"; when another device in list has the same name, its fleet (else short UUID) tells them apart.
-export function spaceName(d, list = []) {
-  const twin = list.some((o) => o.uuid !== d.uuid && o.name === d.name);
-  return twin ? `edge: ${d.name} (${d.fleet || d.short})` : `edge: ${d.name}`;
+// "edge: <name> · <short UUID>": unique per device whatever list is known (two fleets can name devices alike).
+// list: kept for callers; the name no longer depends on it.
+export function spaceName(d, _list = []) {
+  return d.name === d.short ? `edge: ${d.short}` : `edge: ${d.name} · ${d.short}`;
 }
 
 // What the device's space runs, as argv (a device's name or fleet never reaches a shell; the UUID is $1).
 export function deviceCommands(d) {
   return {
-    claude: ["claude", "--remote-control", `edge: ${d.name}`],
+    // manual: the device's Claude asks before each command, whatever mode the owner's Claude runs in (anti-goal).
+    claude: ["claude", "--permission-mode", "manual", "--remote-control", `edge: ${d.name}`],
     summary: ["/bin/zsh", "-lc", 'balena device "$1"; echo; echo "SSH (not opened): balena device ssh $1"; exec zsh -l', "zsh", d.uuid],
     logs: ["/bin/zsh", "-lc", 'balena device logs "$1" --tail; echo; echo "Logs stopped. To follow again: balena device logs $1 --tail"; exec zsh -l', "zsh", d.uuid],
   };
@@ -89,14 +90,24 @@ export function deviceCommands(d) {
 // "focused" | "opened".
 export async function openEdge(d, list = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms))) {
   const name = spaceName(d, list);
-  const open = (spaces() ?? []).find((s) => s.name === name);
+  const here = (s) => s.name === name && (s.machine ?? null) === null; // this computer's, not a machine's
+  const open = (spaces() ?? []).find(here);
   if (open) { run("space.select", { id: open.id }); return "focused"; }
+  // One opening per device at a time: a second ⏎ or ⌘-click while the first waits makes no second space.
+  if (OPENING.has(name)) return "focused";
+  OPENING.add(name);
+  try { return await build(d, name, here, sleep); } finally { OPENING.delete(name); }
+}
+
+const OPENING = new Set();
+
+async function build(d, name, here, sleep) {
   const set = await readSettings();
   const c = deviceCommands(d);
   run("space.new", { name, folder: await codeDir(), tab: "Claude", argv: c.claude, task: edgePrompt(set.edge_prompt, d) });
   let made = null;
   for (let i = 0; i < 20 && !made; i++) {
-    made = (spaces() ?? []).find((s) => s.name === name) ?? null;
+    made = (spaces() ?? []).find(here) ?? null;
     if (!made) await sleep(100);
   }
   if (!made) return "opened"; // no Device tab when the space can't be found; the Claude tab is there

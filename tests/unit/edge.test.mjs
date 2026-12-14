@@ -62,12 +62,14 @@ test("dashboardUuid: balena dashboard device links only", () => {
   assert.equal(dashboardUuid("https://dashboard.balena-cloud.com/fleets/123"), null);
 });
 
-test("spaceName: the fleet joins the name only when another device shares it", () => {
+// Final review: the name must tell same-named devices apart with or without a list (the link handler may have none).
+test("spaceName: the device's name and short UUID, whatever list is known", () => {
   const d = parseDevices(FIXTURE);
-  assert.equal(spaceName(d[1], d), "edge: mill-1");
-  assert.equal(spaceName(d[0], d), "edge: lathe-3 (mm/edge)");
-  assert.equal(spaceName(d[2], d), "edge: lathe-3 (0123abc)"); // no fleet: the short UUID tells them apart
-  assert.equal(spaceName(d[0]), "edge: lathe-3");
+  assert.equal(spaceName(d[1]), "edge: mill-1 · 0123abc");
+  assert.equal(spaceName(d[0]), "edge: lathe-3 · 9999eee");
+  assert.equal(spaceName(d[2]), "edge: lathe-3 · 0123abc");
+  assert.notEqual(spaceName(d[0]), spaceName(d[2]));
+  assert.equal(spaceName({ uuid: "abcdef1234", short: "abcdef1", name: "abcdef1" }), "edge: abcdef1");
 });
 
 // Task 2: openEdge and deviceCommands (herdr stubbed).
@@ -88,7 +90,7 @@ function stubHerdr({ existing = [], settings = "{}", appearAfter = 0 } = {}) {
 
 test("openEdge focuses the device's space when it is open", async () => {
   const d = parseDevices(FIXTURE)[1];
-  const calls = stubHerdr({ existing: [{ id: "s9", name: "edge: mill-1" }] });
+  const calls = stubHerdr({ existing: [{ id: "s9", name: "edge: mill-1 · 0123abc", machine: null }] });
   try {
     assert.equal(await openEdge(d), "focused");
     assert.deepEqual(calls, [["space.select", { id: "s9" }]]);
@@ -101,7 +103,7 @@ test("openEdge builds the space: Claude primed, then the Device tab with summary
   try {
     assert.equal(await openEdge(d), "opened");
     const c = deviceCommands(d);
-    assert.deepEqual(calls[0], ["space.new", { name: "edge: mill-1", folder: "/Users/u/Code", tab: "Claude", argv: c.claude, task: "look at mill-1" }]);
+    assert.deepEqual(calls[0], ["space.new", { name: "edge: mill-1 · 0123abc", folder: "/Users/u/Code", tab: "Claude", argv: c.claude, task: "look at mill-1" }]);
     assert.deepEqual(calls[1], ["tab.new", { space: "new", name: "Device", argv: c.summary }]);
     assert.deepEqual(calls[2], ["terminal.open", { argv: c.logs, place: "right" }]);
     assert.equal(calls.length, 3);
@@ -120,7 +122,8 @@ test("openEdge waits for the new space to appear before adding the Device tab", 
 test("deviceCommands: argv only, the name one element, SSH only printed", () => {
   const d = { uuid: "abcdef0123456789", short: "abcdef0", name: `it's "x"; $y`, fleet: "", online: true, lastSeen: null };
   const c = deviceCommands(d);
-  assert.deepEqual(c.claude, ["claude", "--remote-control", `edge: it's "x"; $y`]);
+  // Final review: the device's Claude asks before every command, whatever mode the owner's Claude runs in.
+  assert.deepEqual(c.claude, ["claude", "--permission-mode", "manual", "--remote-control", `edge: it's "x"; $y`]);
   // The logs pane stays when balena stops (not logged in, device gone): a shell, with the command to follow again.
   assert.deepEqual(c.logs.slice(0, 2), ["/bin/zsh", "-lc"]);
   assert.deepEqual(c.logs.slice(3), ["zsh", d.uuid]);
@@ -250,7 +253,7 @@ test("edge-link opens a cached device by its dashboard link", async () => {
   const calls = stubLink({ cache: { at: Date.now(), devices } });
   try {
     assert.equal(await handleLink(click(`https://dashboard.balena-cloud.com/devices/${U2}/summary`)), "handled");
-    assert.deepEqual(calls.find((c) => c[0] === "space.new")[1].name, "edge: mill-1");
+    assert.deepEqual(calls.find((c) => c[0] === "space.new")[1].name, "edge: mill-1 · 0123abc");
     assert.ok(!calls.some((c) => c[0] === "exec"));
   } finally { delete globalThis.__herdrStubs; }
 });
@@ -260,7 +263,7 @@ test("edge-link: a device not in the cache is named by balena, else by its short
   let calls = stubLink({ balena: { code: 0, stdout: JSON.stringify(one), stderr: "" } });
   try {
     assert.equal(await handleLink(click(`https://dashboard.balena-cloud.com/devices/${U1}`)), "handled");
-    assert.equal(calls.find((c) => c[0] === "space.new")[1].name, "edge: lathe-9");
+    assert.equal(calls.find((c) => c[0] === "space.new")[1].name, "edge: lathe-9 · 0123abc");
     assert.deepEqual(calls.find((c) => c[0] === "exec")[1], ["-lc", 'balena device "$1" --json', "zsh", U1]);
   } finally { delete globalThis.__herdrStubs; }
   for (const balena of [undefined, new Error("timed out")]) {
@@ -270,4 +273,36 @@ test("edge-link: a device not in the cache is named by balena, else by its short
       assert.equal(calls.find((c) => c[0] === "space.new")[1].name, "edge: 0123abc");
     } finally { delete globalThis.__herdrStubs; }
   }
+});
+
+// Final review fixes.
+test("openEdge twice at once makes one space (a double ⏎ or ⌘-click)", async () => {
+  const d = parseDevices(FIXTURE)[1];
+  const calls = stubHerdr({ appearAfter: 4 });
+  try {
+    const sleep = async () => {};
+    await Promise.all([openEdge(d, [], sleep), openEdge(d, [], sleep)]);
+    assert.equal(calls.filter((c) => c[0] === "space.new").length, 1);
+    assert.equal(calls.filter((c) => c[0] === "tab.new").length, 1);
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("openEdge ignores a same-named space on another machine", async () => {
+  const d = parseDevices(FIXTURE)[1];
+  const calls = stubHerdr({ existing: [{ id: "far", name: "edge: mill-1 · 0123abc", machine: "wyvern" }] });
+  try {
+    assert.equal(await openEdge(d, [], async () => {}), "opened");
+    assert.equal(calls[0][0], "space.new");
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("readDevices: output that isn't JSON is an error in words, not 'no devices', and isn't cached", async () => {
+  const { store } = stubRead({ code: 0, stdout: "Welcome to zsh\nnot json", stderr: "" });
+  try {
+    const r = await readDevices();
+    assert.equal(r.error, "parse");
+    assert.equal(store[CACHE_KEY], undefined);
+  } finally { delete globalThis.__herdrStubs; }
+  stubRead({ code: 0, stdout: "profile says hi\n" + FIXTURE, stderr: "" });
+  try { assert.equal((await readDevices()).devices.length, 3); } finally { delete globalThis.__herdrStubs; }
 });

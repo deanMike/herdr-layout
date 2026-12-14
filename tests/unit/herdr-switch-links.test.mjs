@@ -120,3 +120,13 @@ test("planLinks unlinks a mod whose folder has only Herdr's leftovers (no main.j
   assert.ok(acts.some((a) => a.op === "unlink" && a.path === path.join(home, "mods/gone")));
   assert.ok(!acts.some((a) => a.op === "link" && a.path === path.join(home, "mods/gone")));
 });
+
+// Final review: a link-handler mod has link.js and mod.json, no main.js; it is still a mod.
+test("planLinks links a mod with a mod.json and no main.js (a link handler)", () => {
+  const d = mkdtempSync(path.join(tmpdir(), "links-linkjs-"));
+  const home = path.join(d, "home"), live = path.join(d, "live");
+  mkdirSync(path.join(home, "mods"), { recursive: true }); mkdirSync(path.join(live, "mods/edge-link"), { recursive: true });
+  writeFileSync(path.join(live, "mods/edge-link/link.js"), ""); writeFileSync(path.join(live, "mods/edge-link/mod.json"), "{}");
+  const acts = planLinks({ home, live, shipped: new Set() });
+  assert.ok(acts.some((a) => a.op === "link" && a.path === path.join(home, "mods/edge-link")));
+});

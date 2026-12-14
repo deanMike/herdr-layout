@@ -224,3 +224,12 @@ test("listMods skips folders without a main.js", async () => {
   mkdirSync(`${d}/mods/gone/lib`, { recursive: true }); writeFileSync(`${d}/mods/gone/jsconfig.json`, "{}");
   assert.deepEqual(listMods(d), ["real"]);
 });
+
+test("listMods keeps a mod with a mod.json and no main.js", async () => {
+  const { listMods } = await import("../../tools/herdr-switch/switch.mjs");
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const d = mkdtempSync(`${tmpdir()}/listmods2-`);
+  mkdirSync(`${d}/mods/edge-link`, { recursive: true }); writeFileSync(`${d}/mods/edge-link/mod.json`, "{}");
+  assert.deepEqual(listMods(d), ["edge-link"]);
+});
