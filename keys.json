@@ -4,6 +4,7 @@
     "cmd-shift-g": "mod.open:git-graph",
     "cmd-n": "mod.open:new-space",
     "cmd-shift-o": "mod.open:file-browser",
+    "cmd-shift-t": "today.open",
     "cmd-alt-o": "layout.toggle:panel",
     "cmd-shift-b": "mod.open:beads",
     "cmd-shift-f": "mod.open:summon-fleet",

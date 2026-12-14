@@ -59,3 +59,144 @@ test("nudgeText and osascriptArgs", () => {
   const a = C.osascriptArgs(t, "b");
   assert.deepEqual(a, ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", t, "b"]);
 });
+
+// Task 2: mods/today/open.js.
+const { openToday, refreshToday } = await import("../../mods/today/open.js");
+
+function stubToday({ spaces = [], agents = [], appearAfter = 0, settings = "{}" } = {}) {
+  const calls = [], list = [...spaces];
+  let reads = 0;
+  globalThis.__herdrStubs = {
+    home: () => "/Users/u", appHome: () => "/app", readTextFile: async () => settings,
+    spaces: () => { reads++; return reads > appearAfter ? list : list.filter((s) => s.id !== "new"); },
+    agents: () => agents,
+    run: (name, args) => { calls.push([name, args]); if (name === "space.new") list.push({ id: "new", name: args.name, machine: null }); return null; },
+    notify: (n) => { calls.push(["notify", n]); return "n1"; },
+    exec: async (cmd, args) => { calls.push(["exec", cmd, args]); return { code: 0, stdout: "", stderr: "" }; },
+  };
+  return calls;
+}
+const nap = async () => {};
+
+test("openToday makes the Today space with its Claude primed, then shows the PR board", async () => {
+  const calls = stubToday({ settings: JSON.stringify({ today_prompt: "catch me up" }) });
+  try {
+    assert.equal(await openToday(nap), "opened");
+    assert.deepEqual(calls[0], ["space.new", { name: "Today", folder: "/Users/u/Code", tab: "Today", argv: ["claude", "--remote-control", "Today"], task: "catch me up" }]);
+    assert.deepEqual(calls.at(-1), ["layout.show", { id: "prs" }]);
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("openToday twice at once makes one space", async () => {
+  const calls = stubToday({ appearAfter: 3 });
+  try {
+    await Promise.all([openToday(nap), openToday(nap)]);
+    assert.equal(calls.filter((c) => c[0] === "space.new").length, 1);
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("openToday with Today open: shows it; a toast offers a refresh only when its agent is idle; never types", async () => {
+  const today = { id: "T", name: "Today", machine: null };
+  let calls = stubToday({ spaces: [today], agents: [{ space: "T", app: "claude-code", status: "working", address: "t9" }] });
+  try {
+    assert.equal(await openToday(nap), "shown");
+    assert.deepEqual(calls[0], ["space.select", { id: "T" }]);
+    assert.ok(calls.some((c) => c[0] === "layout.show"));
+    assert.ok(!calls.some((c) => c[0] === "notify" || c[0] === "exec"));
+  } finally { delete globalThis.__herdrStubs; }
+  calls = stubToday({ spaces: [today], agents: [{ space: "T", app: "claude-code", status: "idle", address: "t9" }] });
+  try {
+    assert.equal(await openToday(nap), "asked");
+    const n = calls.find((c) => c[0] === "notify")[1];
+    assert.equal(n.title, "Refresh your catch-up?");
+    assert.deepEqual(n.action, { name: "today.refresh" });
+    assert.ok(!calls.some((c) => c[0] === "exec"));
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("openToday ignores a Today on another machine", async () => {
+  const calls = stubToday({ spaces: [{ id: "R", name: "Today", machine: "wyvern" }] });
+  try {
+    assert.equal(await openToday(nap), "opened");
+    assert.equal(calls[0][0], "space.new");
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("refreshToday types the prompt into an idle Today agent only", async () => {
+  const today = { id: "T", name: "Today", machine: null };
+  let calls = stubToday({ spaces: [today], agents: [{ space: "T", app: "claude-code", status: "idle", address: "t9" }] });
+  try {
+    assert.equal(await refreshToday(), "sent");
+    assert.deepEqual(calls.find((c) => c[0] === "exec").slice(1), ["hc", ["send", "--if", "idle", "t9", C.DEFAULT_TODAY_PROMPT]]);
+  } finally { delete globalThis.__herdrStubs; }
+  calls = stubToday({ spaces: [today], agents: [{ space: "T", app: "claude-code", status: "working", address: "t9" }] });
+  try { assert.equal(await refreshToday(), "busy"); assert.ok(!calls.some((c) => c[0] === "exec")); } finally { delete globalThis.__herdrStubs; }
+  calls = stubToday();
+  try { assert.equal(await refreshToday(), "none"); } finally { delete globalThis.__herdrStubs; }
+});
+
+// Task 3: mods/nudge/tick.js.
+const { nudgeTick } = await import("../../mods/nudge/tick.js");
+
+function stubNudge({ agents = [], active = false, platform = "macos", settings = "{}" } = {}) {
+  const calls = [];
+  globalThis.__herdrStubs = {
+    appHome: () => "/app", home: () => "/Users/u", readTextFile: async () => settings,
+    agents: () => agents, window: () => ({ platform, active, visible: true }),
+    notify: (n) => { calls.push(["notify", n]); return "n"; },
+    setBadge: (t) => { calls.push(["badge", t]); return null; },
+    exec: async (cmd, args) => { calls.push(["exec", cmd, args]); return { code: 0, stdout: "", stderr: "" }; },
+  };
+  return calls;
+}
+
+test("nudgeTick: a long wait while away → one toast (click goes to it), one Mac notification, the badge", async () => {
+  const a = ag({ since: Date.now() - 11 * 60000 });
+  let calls = stubNudge({ agents: [a] });
+  let state;
+  try {
+    state = await nudgeTick({ told: [], badge: undefined }, Date.now());
+    const n = calls.find((c) => c[0] === "notify")[1];
+    assert.match(n.title, /^PR #102: waiting for you 11 min$/);
+    assert.deepEqual(n.action, { name: "pane.focus", args: { pane: "p4" } });
+    assert.equal(n.level, "warning");
+    const e = calls.find((c) => c[0] === "exec");
+    assert.equal(e[1], "osascript");
+    assert.deepEqual(e[2], C.osascriptArgs(n.title, n.body));
+    assert.deepEqual(calls.find((c) => c[0] === "badge"), ["badge", "1"]);
+  } finally { delete globalThis.__herdrStubs; }
+  calls = stubNudge({ agents: [a] });
+  try {
+    state = await nudgeTick(state, Date.now());
+    assert.ok(!calls.some((c) => c[0] === "notify" || c[0] === "exec"));
+    assert.ok(!calls.some((c) => c[0] === "badge")); // unchanged: not set again
+  } finally { delete globalThis.__herdrStubs; }
+  calls = stubNudge({ agents: [] });
+  try {
+    state = await nudgeTick(state, Date.now());
+    assert.deepEqual(calls, [["badge", null]]);
+    calls.length = 0;
+    await nudgeTick(state, Date.now());
+    assert.deepEqual(calls, []);
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("nudgeTick: window active → badge only; Linux → no osascript; nudge_minutes 0 → off and badge cleared", async () => {
+  const a = ag({ since: Date.now() - 11 * 60000 });
+  let calls = stubNudge({ agents: [a], active: true });
+  try {
+    await nudgeTick({ told: [] }, Date.now());
+    assert.deepEqual(calls, [["badge", "1"]]);
+  } finally { delete globalThis.__herdrStubs; }
+  calls = stubNudge({ agents: [a], platform: "linux" });
+  try {
+    await nudgeTick({ told: [] }, Date.now());
+    assert.ok(calls.some((c) => c[0] === "notify"));
+    assert.ok(!calls.some((c) => c[0] === "exec"));
+  } finally { delete globalThis.__herdrStubs; }
+  calls = stubNudge({ agents: [a], settings: JSON.stringify({ nudge_minutes: 0 }) });
+  try {
+    await nudgeTick({ told: [], badge: "1" }, Date.now());
+    assert.deepEqual(calls, [["badge", null]]);
+  } finally { delete globalThis.__herdrStubs; }
+});
