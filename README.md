@@ -268,8 +268,8 @@ Pressed again, ⌘⇧T shows Today; when its Claude is idle, a toast offers a re
 you click it.
 
 The nudge: when an agent has been waiting on you (blocked) for `nudge_minutes` (default 10; `0` turns it off)
-while Herdr isn't the active window, you get one Mac notification for that wait (click the toast to go to it), and
-the Dock icon's badge counts the agents waiting that long. Nothing leaves the Mac.
+while Herdr isn't the active window, you get one Mac notification for that wait (click the toast to go to it).
+Nothing leaves the Mac. (The Dock icon's badge is the agents list's: how many agents are waiting on you now.)
 
 ## Install
 

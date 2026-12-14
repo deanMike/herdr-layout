@@ -53,26 +53,6 @@
           ]
         },
         {
-          "id": "today",
-          "type": "block",
-          "content": {
-            "mod": "today"
-          },
-          "size": {
-            "px": 0
-          }
-        },
-        {
-          "id": "nudge",
-          "type": "block",
-          "content": {
-            "mod": "nudge"
-          },
-          "size": {
-            "px": 0
-          }
-        },
-        {
           "id": "sidebar-footer",
           "type": "block",
           "content": {
@@ -225,6 +205,26 @@
       "min": 320,
       "max": 720,
       "hidden": true
+    },
+    {
+      "id": "today",
+      "type": "block",
+      "content": {
+        "mod": "today"
+      },
+      "size": {
+        "px": 0
+      }
+    },
+    {
+      "id": "nudge",
+      "type": "block",
+      "content": {
+        "mod": "nudge"
+      },
+      "size": {
+        "px": 0
+      }
     }
   ],
   "background": "canvas",

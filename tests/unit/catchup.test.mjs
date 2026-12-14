@@ -150,7 +150,8 @@ function stubNudge({ agents = [], active = false, platform = "macos", settings =
   return calls;
 }
 
-test("nudgeTick: a long wait while away → one toast (click goes to it), one Mac notification, the badge", async () => {
+// Final review: the Dock badge belongs to space-agents (a live count of blocked agents); the nudge never sets it.
+test("nudgeTick: a long wait while away → one toast (click goes to it), one Mac notification, no badge", async () => {
   const a = ag({ since: Date.now() - 11 * 60000 });
   let calls = stubNudge({ agents: [a] });
   let state;
@@ -163,30 +164,26 @@ test("nudgeTick: a long wait while away → one toast (click goes to it), one Ma
     const e = calls.find((c) => c[0] === "exec");
     assert.equal(e[1], "osascript");
     assert.deepEqual(e[2], C.osascriptArgs(n.title, n.body));
-    assert.deepEqual(calls.find((c) => c[0] === "badge"), ["badge", "1"]);
+    assert.ok(!calls.some((c) => c[0] === "badge"));
   } finally { delete globalThis.__herdrStubs; }
   calls = stubNudge({ agents: [a] });
   try {
     state = await nudgeTick(state, Date.now());
     assert.ok(!calls.some((c) => c[0] === "notify" || c[0] === "exec"));
-    assert.ok(!calls.some((c) => c[0] === "badge")); // unchanged: not set again
   } finally { delete globalThis.__herdrStubs; }
   calls = stubNudge({ agents: [] });
   try {
     state = await nudgeTick(state, Date.now());
-    assert.deepEqual(calls, [["badge", null]]);
-    calls.length = 0;
-    await nudgeTick(state, Date.now());
     assert.deepEqual(calls, []);
   } finally { delete globalThis.__herdrStubs; }
 });
 
-test("nudgeTick: window active → badge only; Linux → no osascript; nudge_minutes 0 → off and badge cleared", async () => {
+test("nudgeTick: window active → nothing; Linux → no osascript; nudge_minutes 0 → nothing", async () => {
   const a = ag({ since: Date.now() - 11 * 60000 });
   let calls = stubNudge({ agents: [a], active: true });
   try {
     await nudgeTick({ told: [] }, Date.now());
-    assert.deepEqual(calls, [["badge", "1"]]);
+    assert.deepEqual(calls, []);
   } finally { delete globalThis.__herdrStubs; }
   calls = stubNudge({ agents: [a], platform: "linux" });
   try {
@@ -196,7 +193,17 @@ test("nudgeTick: window active → badge only; Linux → no osascript; nudge_min
   } finally { delete globalThis.__herdrStubs; }
   calls = stubNudge({ agents: [a], settings: JSON.stringify({ nudge_minutes: 0 }) });
   try {
-    await nudgeTick({ told: [], badge: "1" }, Date.now());
-    assert.deepEqual(calls, [["badge", null]]);
+    await nudgeTick({ told: [] }, Date.now());
+    assert.deepEqual(calls, []);
   } finally { delete globalThis.__herdrStubs; }
+});
+
+// Final review: ⌘B and zen hide the sidebar, and a hidden block gets no commands: the two blocks live outside it.
+test("layout: the today and nudge blocks are children of the root row, never inside a block a key hides", async () => {
+  const { readFileSync } = await import("node:fs");
+  const root = JSON.parse(readFileSync(new URL("../../layouts/workbench.json", import.meta.url), "utf8"));
+  const top = root.children.map((c) => c.id);
+  assert.ok(top.includes("today") && top.includes("nudge"), top.join(","));
+  const inside = (n) => (n.children ?? []).some((c) => c.id === "today" || c.id === "nudge" || inside(c));
+  assert.ok(!root.children.filter((c) => c.children).some(inside));
 });

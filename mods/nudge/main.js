@@ -5,7 +5,7 @@ import { nudgeTick } from "./tick.js";
 
 export default class Nudge extends View {
   init(_props, cx) {
-    this.state = { told: [], badge: undefined };
+    this.state = { told: [] };
     if (checking()) return; // herdr-app check runs init for real: no notifications from it
     cx.timer.every(30000, () => cx.spawn(async () => {
       try { this.state = await nudgeTick(this.state, Date.now()); } catch { /* next tick */ }
