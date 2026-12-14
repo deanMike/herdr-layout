@@ -121,7 +121,11 @@ test("deviceCommands: argv only, the name one element, SSH only printed", () => 
   const d = { uuid: "abcdef0123456789", short: "abcdef0", name: `it's "x"; $y`, fleet: "", online: true, lastSeen: null };
   const c = deviceCommands(d);
   assert.deepEqual(c.claude, ["claude", "--remote-control", `edge: it's "x"; $y`]);
-  assert.deepEqual(c.logs, ["/bin/zsh", "-lc", 'balena device logs "$1" --tail', "zsh", d.uuid]);
+  // The logs pane stays when balena stops (not logged in, device gone): a shell, with the command to follow again.
+  assert.deepEqual(c.logs.slice(0, 2), ["/bin/zsh", "-lc"]);
+  assert.deepEqual(c.logs.slice(3), ["zsh", d.uuid]);
+  assert.match(c.logs[2], /^balena device logs "\$1" --tail; /);
+  assert.match(c.logs[2], /exec zsh -l$/);
   assert.equal(c.summary[0], "/bin/zsh");
   assert.equal(c.summary.at(-1), d.uuid);
   const script = c.summary[2];
@@ -141,4 +145,71 @@ test("openEdge with no settings (or unreadable) uses the default prompt", async 
       assert.equal(calls[0][1].task, edgePrompt(null, d));
     } finally { delete globalThis.__herdrStubs; }
   }
+});
+
+// Task 3: readDevices (mods/edge-picker/devices.js), cache in the shared realm ("edge.devices").
+const { readDevices, CACHE_KEY } = await import("../../mods/edge-picker/devices.js");
+
+function stubRead(result, cache = undefined) {
+  const store = { [CACHE_KEY]: cache }, calls = [];
+  globalThis.__herdrStubs = {
+    shared: (k) => store[k], setShared: (k, v) => { store[k] = v; },
+    exec: async (...a) => { calls.push(a); if (result instanceof Error) throw result; return result; },
+  };
+  return { store, calls };
+}
+
+test("readDevices: a good read gives devices and fills the cache", async () => {
+  const { store, calls } = stubRead({ code: 0, stdout: FIXTURE, stderr: "" });
+  try {
+    const r = await readDevices();
+    assert.equal(r.error, null);
+    assert.equal(r.devices.length, 3);
+    assert.equal(store[CACHE_KEY].devices.length, 3);
+    assert.deepEqual(calls[0].slice(0, 2), ["/bin/zsh", ["-lc", "balena device list --json"]]);
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("readDevices: a cache under 5 minutes is used; force reads again", async () => {
+  const cache = { at: Date.now() - 60000, devices: parseDevices(FIXTURE) };
+  const { calls } = stubRead({ code: 0, stdout: "[]", stderr: "" }, cache);
+  try {
+    assert.equal((await readDevices()).devices.length, 3);
+    assert.equal(calls.length, 0);
+    await readDevices({ force: true });
+    assert.equal(calls.length, 1);
+  } finally { delete globalThis.__herdrStubs; }
+});
+
+test("readDevices: not logged in, missing, timeout — named, the cache kept", async () => {
+  const cache = { at: Date.now() - 3600000, devices: parseDevices(FIXTURE) };
+  const cases = [
+    [{ code: 1, stdout: "", stderr: "Login required: use the “balena login” command to log in." }, "login"],
+    [{ code: 127, stdout: "", stderr: "zsh:1: command not found: balena" }, "missing"],
+    [new Error("timed out after 20000ms"), "timeout"],
+  ];
+  for (const [res, error] of cases) {
+    stubRead(res, cache);
+    try {
+      const r = await readDevices();
+      assert.equal(r.error, error);
+      assert.equal(r.devices.length, 3);
+    } finally { delete globalThis.__herdrStubs; }
+  }
+  stubRead({ code: 1, stdout: "", stderr: "Login required" });
+  try { assert.deepEqual((await readDevices()).devices, []); } finally { delete globalThis.__herdrStubs; }
+});
+
+// Herdr's script engine has no setTimeout: openEdge waits with the sleep it is given (the view's cx.sleep).
+test("openEdge waits with the given sleep, not setTimeout", async () => {
+  const d = parseDevices(FIXTURE)[1];
+  const calls = stubHerdr({ appearAfter: 3 });
+  const slept = [];
+  const saved = globalThis.setTimeout;
+  globalThis.setTimeout = () => { throw new Error("no setTimeout in Herdr"); };
+  try {
+    assert.equal(await openEdge(d, [], async (ms) => { slept.push(ms); }), "opened");
+    assert.ok(slept.length >= 1 && slept.every((ms) => ms === 100));
+    assert.equal(calls[1][0], "tab.new");
+  } finally { globalThis.setTimeout = saved; delete globalThis.__herdrStubs; }
 });

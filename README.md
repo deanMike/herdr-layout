@@ -12,6 +12,7 @@ agent-fleet runs.
 | Key | Opens | What it does |
 |---|---|---|
 | ⌘⇧O | **File browser** (window; ⌘⌥O docks it in the side panel) | The focused terminal's repository as a tree on the left (NERDTree keys: `u` goes up a folder, even above the repository, `C` makes a folder the tree, `P` goes back, and at the repository's top starts afresh), the file under the cursor rendered on the right: Markdown with Mermaid diagrams, JSON and YAML as code (`s` shows their tree), CSV tables, images, PDF, and source in vim's normal mode (`j k`, `gg G 42G`, `/` with `n N`, `V` and `yy` to copy lines) with `i` to edit in place and Esc to step back. `/` in the tree filters the whole repository by name, as a reduced tree with the matched letters lit; a path typed there instead (`~/Code/x/`, `/tmp`, `../y`) lists its folder, Tab completes it as a shell does, and Enter opens a folder as the tree or a file in it. Drag the tree's edge (or `⌃W < >`) to resize; the status bar says the mode, the keys that matter there and where you are. Closed and opened again, it is back on the file and folders you left in that repository. `?` lists every key. |
+| ⌘⇧E | **Edge devices** (dialog) | Your balena devices (name, fleet, online or last seen, short UUID), filtered as you type; ⏎ opens the device's space. See [Edge cockpit](#edge-cockpit). |
 | ⌘⇧G | **Git graph** (dialog) | The history of every branch. Fetch, fast-forward every branch that is only behind its upstream, push, commit. Checking out a branch asks: here, or in a new worktree (`.worktrees/<branch>`, opened as a tab in this space); `⇧B` starts a new branch the same way. A branch checked out in another worktree shows a folder icon, and double-clicking it opens that worktree as a tab in the space you opened the graph from. Merging makes a merge commit by default (untick it to fast-forward). Right-click a commit to reset the current branch to it (soft, mixed or hard) or, as in Fork, to move another branch there ("Reset a branch to this commit…": it asks which, and only that branch moves). A commit's PR chip opens the pull request on GitHub; in its details the hash, origin's branches and `#123` in the message are links, and right-click a commit or branch for "Open … on GitHub". `/` searches commits, `b` (or a click on the branch at the top) picks a branch (with ahead/behind and its pull request; `⌃O` worktree, `⌃D` delete, `⌃X` remove its worktree); right-click the branch at the top, or the status bar's, to pull, push or fetch, `⇧R` switches to another repository (or click its name), ⏎ reviews a commit as changed files beside their diff (`c` switches to everything since the base branch, as a PR shows it; ← goes back out, ⏎ or ⇥ again closes it), `v` views a file as it was at that commit in the file browser, `o` edits it in the file browser, `d` shows the change in your diff tool, and on the uncommitted changes `r` resets a file (unstage it or discard its change, after asking). |
 | ⌘⇧B | **Beads** (dialog) | The [beads](https://github.com/steveyegge/beads) issues of the focused repository as a foldable tree, with details, editing and labels. |
 | ⌘N | **New space** (dialog) | Asks for a name and a folder: type to filter the git repositories under your code folder (`~/Code`, or `code_dir` in the [settings](#settings)), with the one you're in first, then recent ones; or Home, or Browse… for any folder. Opens a space there with that name, its first tab named the same, and Claude Code running there as the Remote Control session of that name (`claude --remote-control <name>`). All from the keyboard: Enter right after the name opens it in the repository you're in; Tab moves to the folder, ↑↓ pick, Enter opens. The + in the spaces list and a worktree's "Open as space" ask the same way. |
@@ -256,6 +257,21 @@ doesn't offer now says what it does offer.
 It reads pr-flow's queue (`queue --format json`) when pr-flow's state changes and every minute
 while shown, and syncs with GitHub every 10 minutes while shown. Each read saves pr-flow's last
 listing, which its shorthand (`all waiting`) and `queue --changed` refer to.
+
+## Edge cockpit
+
+⌘⇧E lists the devices on your balena account (`balena device list --json`, read again after 5 minutes or with `r`).
+Type to filter by name, fleet or UUID, or paste a UUID (7 characters or more) to open a device that isn't listed.
+⏎ opens (or, when it's open, shows) a space named `edge: <device>` in your code folder with two tabs:
+
+- **Claude**: Claude Code with Remote Control, its first message naming the device and asking it to use the
+  `mm-edge-tools` skills and to ask before connecting to anything. Change that message with `edge_prompt` in
+  `data/workbench.json` (`{name}`, `{fleet}` and `{uuid}` are filled in).
+- **Device**: `balena device <uuid>` on the left, `balena device logs <uuid> --tail` on the right.
+
+Nothing connects to the device by itself: the Device tab prints the SSH command (`balena device ssh <uuid>`) for you
+to run. ⌘-click a balena dashboard device link (`https://dashboard.balena-cloud.com/devices/<uuid>/…`) in a terminal
+to open the same space. Needs the balena CLI, logged in (`balena login`); the dialog says so when it isn't.
 
 ## Install
 
